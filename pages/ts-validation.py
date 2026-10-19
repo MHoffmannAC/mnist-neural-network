@@ -28,41 +28,49 @@ apply_base_css("purple")
 df_raw = load_nfl_trends()
 
 
+def fit_and_forecast(  # noqa: PLR0911, PLR0913
+    y_train, horizon, model_choice, yearly_period, dates_train, dates_test,
+):
+    """One fold's forecast with the chosen model."""
+    if model_choice == "SARIMA (1,0,0)x(0,1,1)":
+        # Same lean order as the Leaderboard: ~1-2 s per weekly fold
+        return sarima_forecast(y_train, horizon, (1, 0, 0), (0, 1, 1, yearly_period))
+    if model_choice == "Holt-Winters":
+        return ets_forecast(y_train, horizon, "add", "add", yearly_period)
+    if model_choice == "Random Forest (ML)":
+        return ml_forecast(
+            "Random Forest",
+            dates_train,
+            y_train,
+            dates_test,
+            lags=(1, 2, yearly_period),
+        )
+    if model_choice == "Seasonal Naive":
+        if len(y_train) < yearly_period:
+            return np.repeat(y_train[-1], horizon)
+        return baseline_forecast(
+            y_train, horizon, "Seasonal Naive", m=yearly_period,
+        )
+    if model_choice == "Naive":
+        return baseline_forecast(y_train, horizon, "Naive")
+    return baseline_forecast(y_train, horizon, "Mean")
+
+
 # --- Per-Fold Forecast (Cached) ---
 # Cached per fold so that UI-only interactions (e.g. switching the plotted metric)
 # don't refit every model, while the progress bar still reflects new fits.
 # Bounded: each entry is only a short forecast array.
 @st.cache_data(max_entries=1000, show_spinner=False)
 def forecast_fold(
-    y_train, horizon, model_choice, yearly_period, dates_train, dates_test
+    y_train, horizon, model_choice, yearly_period, dates_train, dates_test,
 ):
+    """Returns (forecast, error). If the model fails, the forecast is Naive."""
     try:
-        if model_choice == "SARIMA (1,0,0)x(0,1,1)":
-            # Same lean order as the Leaderboard: ~1-2 s per weekly fold
-            return sarima_forecast(y_train, horizon, (1, 0, 0), (0, 1, 1, yearly_period))
-        if model_choice == "Holt-Winters":
-            return ets_forecast(y_train, horizon, "add", "add", yearly_period)
-        if model_choice == "Random Forest (ML)":
-            return ml_forecast(
-                "Random Forest",
-                dates_train,
-                y_train,
-                dates_test,
-                lags=(1, 2, yearly_period),
-            )
-        if model_choice == "Seasonal Naive":
-            if len(y_train) < yearly_period:
-                return np.repeat(y_train[-1], horizon)
-            return baseline_forecast(
-                y_train, horizon, "Seasonal Naive", m=yearly_period
-            )
-        if model_choice == "Naive":
-            return baseline_forecast(y_train, horizon, "Naive")
-        return baseline_forecast(y_train, horizon, "Mean")
-
-    except Exception:
-        # Fallback to naive if optimization fails
-        return np.repeat(y_train[-1], horizon)
+        return fit_and_forecast(
+            y_train, horizon, model_choice, yearly_period, dates_train, dates_test,
+        ), None
+    except Exception as e:  # noqa: BLE001
+        return np.repeat(y_train[-1], horizon), f"{type(e).__name__}: {e}"
 
 
 # Rough per-fold fit times (weekly data), measured locally
@@ -158,6 +166,22 @@ with st.sidebar:
             f"{model_choice} fast. Set a smaller step size for more folds.",
         )
 
+# --- Main UI ---
+st.title("⏱️ Time-Series Cross-Validation")
+page_intro(
+    "A single backtest can be lucky or unlucky. Cross-validation repeats the backtest "
+    "at many cut-off dates (*folds*) and averages the errors, so you can see how "
+    "reliable a model really is.",
+    [
+        "Look at the timeline chart: each row is one fold. The model trains on the "
+        "first part and is tested on the part right after it.",
+        "Switch between **Expanding** and **Fixed/Sliding** window and watch how the "
+        "training part changes.",
+        "Compare **Naive** and **Seasonal Naive**: which has the lower average MAE, "
+        "and whose errors are more stable across folds?",
+    ],
+)
+
 # --- Data Processing ---
 n_total = len(df_resampled)
 
@@ -172,6 +196,7 @@ if train_size + horizon > n_total:
 fold_preds = []
 metrics = []
 fold_viz_data = []
+failed_folds = []
 
 # Iteration Logic
 start_idx = train_size
@@ -208,7 +233,7 @@ for fold_idx, current_end in enumerate(iteration_range):
 
     # 3. Model Logic
     dates = df_resampled["ds"].to_numpy()
-    y_pred = forecast_fold(
+    y_pred, error = forecast_fold(
         y_train,
         horizon,
         model_choice,
@@ -216,6 +241,8 @@ for fold_idx, current_end in enumerate(iteration_range):
         dates[train_start:train_end],
         dates[test_start:test_end],
     )
+    if error:
+        failed_folds.append((fold_idx + 1, error))
     fold_preds.append(
         {
             "train": (dates[train_start], dates[train_end - 1]),
@@ -264,24 +291,18 @@ if not metrics:
 metrics_df = pd.DataFrame(metrics)
 viz_df = pd.DataFrame(fold_viz_data)
 
-# --- Main UI ---
-st.title("⏱️ Time-Series Cross-Validation")
-page_intro(
-    "A single backtest can be lucky or unlucky. Cross-validation repeats the backtest "
-    "at many cut-off dates (*folds*) and averages the errors, so you can see how "
-    "reliable a model really is.",
-    [
-        "Look at the timeline chart: each row is one fold. The model trains on the "
-        "first part and is tested on the part right after it.",
-        "Switch between **Expanding** and **Fixed/Sliding** window and watch how the "
-        "training part changes.",
-        "Compare **Naive** and **Seasonal Naive**: which has the lower average MAE, "
-        "and whose errors are more stable across folds?",
-    ],
-)
 st.markdown(
-    f"### Evaluating **{model_choice.split(' ')[0]}** performance across **{len(metrics_df)} folds**",
+    f"### Evaluating **{model_choice}** across **{len(metrics_df)} "
+    f"fold{'s' if len(metrics_df) > 1 else ''}**",
 )
+if failed_folds:
+    first_fold, first_error = failed_folds[0]
+    st.warning(
+        f"⚠️ {model_choice} failed to fit in {len(failed_folds)} of "
+        f"{len(metrics_df)} folds (first: fold {first_fold}, `{first_error}`). "
+        "Those folds use a Naive forecast (repeat the last value) instead, so the "
+        "scores below are partly Naive scores. Try a longer train window.",
+    )
 
 # Top Level Stats
 m1, m2, m3 = st.columns(3)
@@ -296,13 +317,16 @@ st.markdown("<br>", unsafe_allow_html=True)
 
 # 0. One fold at a time
 st.subheader("🔍 Step through the folds")
-fold_no = st.slider(
-    "Fold",
-    1,
-    len(fold_preds),
-    1,
-    help="Each fold trains on the shaded period and forecasts the period right after it.",
-)
+fold_no = 1
+if len(fold_preds) > 1:
+    fold_no = st.slider(
+        "Fold",
+        1,
+        len(fold_preds),
+        1,
+        help="Each fold trains on the shaded period and forecasts the period right "
+        "after it.",
+    )
 fold = fold_preds[fold_no - 1]
 train_start_ts, train_end_ts = (pd.Timestamp(d) for d in fold["train"])
 test_end_ts = pd.Timestamp(fold["test_dates"][-1])
