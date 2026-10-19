@@ -1,5 +1,6 @@
 import streamlit as st
 
+from pages.utils.catalog import restrict_to
 from pages.utils.state import enter_page
 
 
@@ -24,24 +25,13 @@ def main() -> None:
             icon=":material/person_play:",
         )
 
+    files = ["pages/start_prophet.py", "pages/data_prophet.py", "pages/ts_prophet.py"]
+    restrict_to(files)  # page links may only point to pages registered here
     page = st.navigation(
         [
-            st.Page(
-                "pages/start_prophet.py",
-                title="Homepage",
-                icon=":material/house:",
-                default=True,
-            ),
-            st.Page(
-                "pages/data_prophet.py",
-                title="Data",
-                icon=":material/description:",
-            ),
-            st.Page(
-                "pages/ts_prophet.py",
-                title="Prophet",
-                icon=":material/auto_awesome:",
-            ),
+            st.Page(files[0], title="Homepage", icon=":material/house:", default=True),
+            st.Page(files[1], title="Data", icon=":material/description:"),
+            st.Page(files[2], title="Prophet", icon=":material/auto_awesome:"),
         ],
         expanded=True,
     )

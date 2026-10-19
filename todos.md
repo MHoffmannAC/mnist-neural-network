@@ -237,17 +237,16 @@ Findings from a full read-through. Ordered by impact; file:line references are a
 - [x] LinReg: Targets is derived from Rec, so R² ≈ 0.9 is by construction: add a caption.
 
 ### 5.3 Connections between pages
-- [ ] **Almost no page links to another** (only Baseline → Leaderboard → CV). Add a `next_steps()` helper in `ui.py`
+- [x] **Almost no page links to another** (only Baseline → Leaderboard → CV). Add a `next_steps()` helper in `ui.py`
       that reads `LEARNING_PATHS` (move it from `start.py` into a shared module) and renders "← Previous / Next →" plus
       2–3 related links above `takeaway()`. Related links to add: Tree → Forest, KMeans ↔ GMM/DBSCAN/Hierarchical,
       PCA ↔ clustering, LogReg ↔ Gradient Descent, KNN/SVM scaling → KNN, CNN "augmentation" → Overfitting,
       every page → its dataset on the Data page, TS pages → Baselines/Leaderboard.
-- [ ] **Navigation vs homepage:** section order differs (sidebar UML, SML, TS, DL vs homepage TS, DL, UML, SML);
+- [x] **Navigation vs homepage:** section order differs (sidebar UML, SML, TS, DL vs homepage TS, DL, UML, SML);
       SVM/LogReg order differs; titles "DecisionTree" / "LogisticRegression" vs "Decision Tree" / "Logistic
       Regression"; Leaderboard says "go to CV next" while the homepage lists CV first. Generate the sidebar from the
-      same `LEARNING_PATHS` so they can't drift. ❓ Decide the recommended section order (proposal: Supervised →
-      Unsupervised → Deep Learning → Time Series, since Linear Regression is the gentlest start).
-- [ ] Icons: KMeans uses `:material/home:`; `account_tree` is used by Tree and Hierarchical.
+      same `LEARNING_PATHS` so they can't drift. Decided: Supervised → Unsupervised → Deep Learning → Time Series. Done via `pages/utils/catalog.py`.
+- [x] Icons: KMeans uses `:material/home:`; `account_tree` is used by Tree and Hierarchical.
 
 ### 5.4 Shared conventions (one look per section)
 - [ ] **One accent per section** (today random per page): e.g. SML green, UML purple, TS amber, DL blue.

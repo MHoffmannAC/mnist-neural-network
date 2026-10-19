@@ -175,12 +175,8 @@ st.altair_chart(
 
 st.info(
     "This ranking comes from **one** test period. A model can win by luck, so check "
-    "the result on many periods with cross-validation before trusting it.",
-)
-st.page_link(
-    "pages/ts-validation.py",
-    label="Go to Cross Validation",
-    icon=":material/fact_check:",
+    "the result on many periods with cross-validation (the next page) before "
+    "trusting it.",
 )
 
 takeaway(

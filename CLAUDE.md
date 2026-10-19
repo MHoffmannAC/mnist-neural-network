@@ -25,10 +25,11 @@ Run Streamlit from the repo root: pages load data via relative paths like `./dat
 
 ## Architecture
 
-- **Entry points** `app.py` and `prophet_app.py` build navigation with `st.navigation`/`st.Page` and call `enter_page()` before `page.run()`. Adding a page means creating a file in `pages/`, registering it in `app.py` and adding it to the learning paths in `pages/start.py`. `prophet_app.py` uses its own homepage and data page (`start_prophet.py`, `data_prophet.py`), limited to Prophet content; both data pages render the NFL trends explorer from `pages/utils/trends_explorer.py`.
+- **Entry points** `app.py` and `prophet_app.py` build navigation with `st.navigation`/`st.Page` and call `enter_page()` before `page.run()`. Adding a page means creating a file in `pages/` and adding one `PageInfo` to `pages/utils/catalog.py`: the catalog (in recommended learning order: Supervised → Unsupervised → Deep Learning → Time Series) drives the sidebar in `app.py`, the homepage learning paths, the Data page's "Used on" links and the "🧭 Where next?" links that `ui.takeaway()` renders under every page (previous/next, related pages, the page's datasets via `data.py?dataset=<key>`). `prophet_app.py` uses its own homepage and data page (`start_prophet.py`, `data_prophet.py`), limited to Prophet content; both data pages render the NFL trends explorer from `pages/utils/trends_explorer.py`.
 - **Pages** (`pages/*.py`) are standalone top-level Streamlit scripts, named by topic prefix: `uml-`, `sml-`, `ts-`/`ts_`, `dl-`, plus `start.py` and `data.py`.
 - **Shared modules** (`pages/utils/`):
-  - `ui.py`: `apply_base_css(accent)`, `metric_card()`, and the beginner components `page_intro()` (👋 Start here), `takeaway()` (🎓), `advanced_mode()` and `preset_buttons()`.
+  - `ui.py`: `apply_base_css(accent)`, `metric_card()`, and the beginner components `page_intro()` (👋 Start here), `takeaway()` (🎓 + Where next?), `advanced_mode()` and `preset_buttons()`. Buttons use callbacks (`toggle()`, `set_state()`) instead of `if st.button(): ...; st.rerun()`, which drops the values of widgets drawn later.
+  - `catalog.py`: every learning page (title, icon, description, level, datasets, related pages) in learning order; `prophet_app.py` calls `restrict_to()` so links only target its own pages.
   - `dl.py`: see Data sources below.
   - `glossary.py`: plain-language definitions, used via `ui.term("p")` as widget `help=` text.
   - `ts.py`: the single cached NFL trends loader, frequency maps, resampling, MAE/RMSE/MAPE.

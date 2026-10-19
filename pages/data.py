@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from pages.utils.catalog import pages_using
 from pages.utils.dl import (
     DIGIT_CLASSES,
     FASHION_CLASSES,
@@ -20,20 +21,12 @@ apply_base_css("amber")
 
 DATASETS = {
     "🏈 Google Search Interest: NFL": {
+        "key": "trends",
         "type": "timeseries",
         "description": TRENDS_DESCRIPTION,
-        "used_on": [
-            ("pages/ts-baseline.py", "Baselines"),
-            ("pages/ts-ets.py", "Exponential Smoothing"),
-            ("pages/ts-sarima.py", "AR, ARIMA, SARIMA"),
-            ("pages/ts_prophet.py", "Prophet"),
-            ("pages/ts-ml.py", "ML Regression"),
-            ("pages/ts-lstm.py", "LSTM"),
-            ("pages/ts-validation.py", "Cross Validation"),
-            ("pages/ts-leaderboard.py", "Leaderboard"),
-        ],
     },
     "🧍 Synthetic NFL Player Stats": {
+        "key": "players",
         "type": "tabular",
         "description": """
             <h3>🧍 Synthetic NFL Player Stats</h3>
@@ -45,22 +38,9 @@ DATASETS = {
             <p><strong>Why simulated?</strong> We know the true role of every player, so we can check whether a
             clustering or classification model finds the right groups.</p>
         """,
-        "used_on": [
-            ("pages/uml-kmeans.py", "KMeans"),
-            ("pages/uml-dbscan.py", "DBSCAN"),
-            ("pages/uml-gmm.py", "GMM"),
-            ("pages/uml-hierarchical.py", "Hierarchical"),
-            ("pages/uml-pca.py", "PCA"),
-            ("pages/sml-linreg.py", "Linear Regression"),
-            ("pages/sml-knn.py", "KNN"),
-            ("pages/sml-tree.py", "Decision Tree"),
-            ("pages/sml-log_reg.py", "Logistic Regression"),
-            ("pages/sml-svm.py", "SVM"),
-            ("pages/sml-forest.py", "Random Forest"),
-            ("pages/dl-perceptron.py", "Gradient Descent"),
-        ],
     },
     "✍️ MNIST: Handwritten Digits": {
+        "key": "mnist",
         "type": "image",
         "loader": "mnist",
         "description": """
@@ -70,13 +50,9 @@ DATASETS = {
             <p><strong>Split used here:</strong> 60,000 training images, 5,000 validation images and 5,000 images
             for live testing.</p>
         """,
-        "used_on": [
-            ("pages/dl-nn_mnist.py", "Neural Network"),
-            ("pages/dl-cnn.py", "CNN"),
-            ("pages/dl-fashion.py", "Overfitting"),
-        ],
     },
     "👕 Fashion-MNIST: Clothes": {
+        "key": "fashion",
         "type": "image",
         "loader": "fashion",
         "description": """
@@ -87,9 +63,9 @@ DATASETS = {
             <p><strong>Split used here:</strong> a random 10,000 of the 60,000 training images, 5,000 validation
             images.</p>
         """,
-        "used_on": [("pages/dl-fashion.py", "Overfitting")],
     },
     "🌼 Flower Photos": {
+        "key": "flowers",
         "type": "image",
         "loader": "flowers",
         "description": """
@@ -100,7 +76,6 @@ DATASETS = {
             <p><strong>Extra:</strong> each photo also comes with 1,280 features precomputed by a frozen
             MobileNetV2 network (pretrained on ImageNet), used for transfer learning.</p>
         """,
-        "used_on": [("pages/dl-transfer.py", "Transfer Learning")],
     },
 }
 
@@ -239,10 +214,18 @@ ROLE_DESCRIPTIONS = {
 
 st.title("📊 Sports Dataset Explorer")
 
+# Other pages link here with ?dataset=<key> to preselect their dataset
+requested = st.query_params.get("dataset")
+st.session_state.setdefault(
+    "data_choice",
+    next(
+        (n for n, i in DATASETS.items() if i["key"] == requested), next(iter(DATASETS))
+    ),
+)
 dataset_choice = st.selectbox(
     "Choose a Dataset to Explore:",
-    ["Select a dataset..."] + list(DATASETS.keys()),
-    index=1,
+    ["Select a dataset...", *DATASETS],
+    key="data_choice",
 )
 
 if dataset_choice == "Select a dataset...":
@@ -270,12 +253,9 @@ if dataset_choice == "Select a dataset...":
 else:
     info = DATASETS[dataset_choice]
     st.caption("Used on these pages:")
-    for col, (page_file, title) in zip(
-        st.columns(len(info["used_on"])),
-        info["used_on"],
-        strict=True,
-    ):
-        col.page_link(page_file, label=title)
+    used_on = pages_using(info["key"])
+    for col, p in zip(st.columns(len(used_on)), used_on, strict=True):
+        col.page_link(p.file, label=p.title, icon=p.icon)
 
     if info["type"] == "timeseries":
         show_trends_explorer()

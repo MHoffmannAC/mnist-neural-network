@@ -5,6 +5,7 @@ from typing import Any
 
 import streamlit as st
 
+from pages.utils.catalog import next_steps
 from pages.utils.glossary import GLOSSARY
 
 ADVANCED_MODE_KEY = "_advanced_mode"
@@ -84,8 +85,10 @@ def page_intro(what: str, try_this: list[str]) -> None:
 
 
 def takeaway(text: str) -> None:
-    """Closing 'what did I just learn' box at the bottom of a page."""
+    """Closing 'what did I just learn' box at the bottom of a page, followed by the
+    'Where next?' links to the neighbouring and related pages."""
     st.success(f"🎓 **Key takeaway:** {text}")
+    next_steps()
 
 
 def advanced_mode() -> bool:
