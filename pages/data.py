@@ -1,150 +1,34 @@
-import datetime
-
 import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(layout="wide", page_title="Sports Dataset Explorer")
-
-st.markdown(
-    """
-<style>
-    .stApp, [data-testid="stAppViewContainer"], .reportview-container {
-        background-color: #0f172a;
-        color: #e2e8f0;
-    }
-    h1, h2, h3, h4 {
-        color: #f8fafc;
-        font-family: 'Inter', sans-serif;
-    }
-    .info-card {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 0.75rem;
-        padding: 1.5rem;
-        margin-bottom: 1.5rem;
-    }
-    .metric-card {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 0.5rem;
-        padding: 1.2rem;
-        text-align: center;
-        border-bottom: 4px solid #f59e0b;
-    }
-    .metric-value {
-        font-size: 1.8rem;
-        font-weight: bold;
-        color: #fbbf24;
-    }
-    .metric-label {
-        font-size: 0.85rem;
-        color: #94a3b8;
-    }
-</style>
-""",
-    unsafe_allow_html=True,
+from pages.utils.dl import (
+    DIGIT_CLASSES,
+    FASHION_CLASSES,
+    as_display,
+    load_fashion_mnist,
+    load_flowers,
+    load_mnist,
 )
+from pages.utils.ml import ROLES, generate_ml_data
+from pages.utils.nfl_schedule import (
+    DRAFT_DATES,
+    SB_DATES,
+    SB_ROMANS,
+    get_nfl_season_year,
+    get_phase_labels,
+)
+from pages.utils.ts import TRENDS_PATH, load_nfl_trends
+from pages.utils.ui import apply_base_css, metric_card
 
-NFL_SCHEDULE = [
-    ("2009-04-25", "2009-08-13", "2009-09-10", "2010-01-09", "2010-02-07"),
-    ("2010-04-22", "2010-08-12", "2010-09-09", "2011-01-08", "2011-02-06"),
-    ("2011-04-28", "2011-08-11", "2011-09-08", "2012-01-07", "2012-02-05"),
-    ("2012-04-26", "2012-08-09", "2012-09-05", "2013-01-05", "2013-02-03"),
-    ("2013-04-25", "2013-08-08", "2013-09-05", "2014-01-04", "2014-02-02"),
-    ("2014-05-08", "2014-08-07", "2014-09-04", "2015-01-03", "2015-02-01"),
-    ("2015-04-30", "2015-08-06", "2015-09-10", "2016-01-09", "2016-02-07"),
-    ("2016-04-28", "2016-08-04", "2016-09-08", "2017-01-07", "2017-02-05"),
-    ("2017-04-27", "2017-08-03", "2017-09-07", "2018-01-06", "2018-02-04"),
-    ("2018-04-26", "2018-08-02", "2018-09-06", "2019-01-05", "2019-02-03"),
-    ("2019-04-25", "2019-08-01", "2019-09-05", "2020-02-02", "2020-02-02"),
-    ("2020-04-23", "2020-07-30", "2020-09-10", "2021-01-09", "2021-02-07"),
-    ("2021-04-29", "2021-07-29", "2021-09-09", "2022-01-15", "2022-02-13"),
-    ("2022-04-28", "2022-07-28", "2022-09-08", "2023-01-14", "2023-02-12"),
-    ("2023-04-27", "2023-07-27", "2023-09-07", "2024-01-13", "2024-02-11"),
-    ("2024-04-25", "2024-07-25", "2024-09-05", "2025-01-11", "2025-02-09"),
-    ("2025-04-24", "2025-07-31", "2025-09-04", "2026-01-10", "2026-02-08"),
-    ("2026-04-23", "2026-08-06", "2026-09-10", "2027-01-16", "2027-02-14"),
-    ("2027-04-29", "2027-08-05", "2027-09-09", "2028-01-15", "2028-02-13"),
-]
-
-DRAFT_DATES = [s[0] for s in NFL_SCHEDULE]
-sb_dates = [s[4] for s in NFL_SCHEDULE]
-
-SB_ROMANS = {
-    2010: "XLIV",
-    2011: "XLV",
-    2012: "XLVI",
-    2013: "XLVII",
-    2014: "XLVIII",
-    2015: "XLIX",
-    2016: "50",
-    2017: "LI",
-    2018: "LII",
-    2019: "LIII",
-    2020: "LIV",
-    2021: "LV",
-    2022: "LVI",
-    2023: "LVII",
-    2024: "LVIII",
-    2025: "LIX",
-    2026: "LX",
-    2027: "LXI",
-    2028: "LXII",
-}
-
-SCHEDULE_RANGES = [
-    (
-        pd.Timestamp(pre).date(),
-        pd.Timestamp(reg).date(),
-        pd.Timestamp(post).date(),
-        pd.Timestamp(sb).date(),
-    )
-    for draft, pre, reg, post, sb in NFL_SCHEDULE
-]
-
-
-def get_detailed_season_flags(dates):
-    date_objs = pd.to_datetime(dates).dt.date
-
-    is_pre = np.zeros(len(dates), dtype=bool)
-    is_reg = np.zeros(len(dates), dtype=bool)
-    is_post = np.zeros(len(dates), dtype=bool)
-
-    for pre_start, reg_start, post_start, sb_end in SCHEDULE_RANGES:
-        is_pre |= ((date_objs >= pre_start) & (date_objs < reg_start)).values
-        is_reg |= ((date_objs >= reg_start) & (date_objs < post_start)).values
-        is_post |= ((date_objs >= post_start) & (date_objs <= sb_end)).values
-
-    return is_pre, is_reg, is_post
-
-
-def get_nfl_season_year(dates):
-    date_objs = pd.to_datetime(dates).dt.date
-    season_years = np.zeros(len(dates), dtype=int)
-
-    draft_dates = [pd.Timestamp(s[0]).date() for s in NFL_SCHEDULE]
-
-    for i in range(len(draft_dates)):
-        start_date = draft_dates[i]
-        if i < len(draft_dates) - 1:
-            end_date = draft_dates[i + 1]
-        else:
-            end_date = datetime.date(2035, 1, 1)
-
-        mask = (date_objs >= start_date) & (date_objs < end_date)
-        season_years[mask] = start_date.year
-
-    mask_before = date_objs < draft_dates[0]
-    season_years[mask_before] = 2008
-
-    return season_years
-
+st.set_page_config(layout="wide", page_title="Sports Dataset Explorer")
+apply_base_css("amber")
 
 DATASETS = {
     "🏈 Google Search Interest: NFL": {
-        "path": "./data/NFL_daily_trends.csv",
+        "type": "timeseries",
+        "path": TRENDS_PATH,
         "description": """
             <h3>🏈 Google Search Interest: NFL (2009 - Present)</h3>
             <p><strong>Source:</strong> Daily Google Search interest for the query "NFL", normalized on a 0 to 100 scale.</p>
@@ -156,21 +40,213 @@ DATASETS = {
                 <li><strong>Off-Season (May - July):</strong> Represents the yearly baseline minimum search levels.</li>
             </ul>
         """,
+        "used_on": [
+            ("pages/ts-baseline.py", "Baselines"),
+            ("pages/ts-ets.py", "Exponential Smoothing"),
+            ("pages/ts-sarima.py", "AR, ARIMA, SARIMA"),
+            ("pages/ts_prophet.py", "Prophet"),
+            ("pages/ts-ml.py", "ML Regression"),
+            ("pages/ts-lstm.py", "LSTM"),
+            ("pages/ts-validation.py", "Cross Validation"),
+            ("pages/ts-leaderboard.py", "Leaderboard"),
+        ],
+    },
+    "🧍 Synthetic NFL Player Stats": {
+        "type": "tabular",
+        "description": """
+            <h3>🧍 Synthetic NFL Player Stats</h3>
+            <p><strong>Source:</strong> <em>Simulated</em> season totals (rushing and receiving yards) for seven player
+            roles, drawn from a normal distribution per role with a fixed random seed. The numbers are realistic in
+            size but belong to no real player.</p>
+            <p><strong>Extra stats</strong> (PCA, Linear Regression, Random Forest): carries, targets, rushing and
+            receiving touchdowns derived from the yards with noise, plus games played, which is pure noise on purpose.</p>
+            <p><strong>Why simulated?</strong> We know the true role of every player, so we can check whether a
+            clustering or classification model finds the right groups.</p>
+        """,
+        "used_on": [
+            ("pages/uml-kmeans.py", "KMeans"),
+            ("pages/uml-dbscan.py", "DBSCAN"),
+            ("pages/uml-gmm.py", "GMM"),
+            ("pages/uml-hierarchical.py", "Hierarchical"),
+            ("pages/uml-pca.py", "PCA"),
+            ("pages/sml-linreg.py", "Linear Regression"),
+            ("pages/sml-knn.py", "KNN"),
+            ("pages/sml-tree.py", "Decision Tree"),
+            ("pages/sml-log_reg.py", "Logistic Regression"),
+            ("pages/sml-svm.py", "SVM"),
+            ("pages/sml-forest.py", "Random Forest"),
+            ("pages/dl-perceptron.py", "Gradient Descent"),
+        ],
+    },
+    "✍️ MNIST: Handwritten Digits": {
+        "type": "image",
+        "loader": "mnist",
+        "description": """
+            <h3>✍️ MNIST: Handwritten Digits</h3>
+            <p><strong>Source:</strong> 70,000 handwritten digits (0-9) collected from US Census Bureau employees and
+            high-school students (Yann LeCun et al.). Each image is 28×28 grey pixels, centred in a 20×20 box.</p>
+            <p><strong>Split used here:</strong> 60,000 training images, 5,000 validation images and 5,000 images
+            for live testing.</p>
+        """,
+        "used_on": [
+            ("pages/dl-nn_mnist.py", "Neural Network"),
+            ("pages/dl-cnn.py", "CNN"),
+            ("pages/dl-fashion.py", "Overfitting"),
+        ],
+    },
+    "👕 Fashion-MNIST: Clothes": {
+        "type": "image",
+        "loader": "fashion",
+        "description": """
+            <h3>👕 Fashion-MNIST: Clothes</h3>
+            <p><strong>Source:</strong> Zalando product photos (Xiao, Rasul &amp; Vollgraf, 2017, MIT licence),
+            in exactly the MNIST format: 28×28 grey images in 10 classes. Designed as a harder drop-in replacement
+            for MNIST.</p>
+            <p><strong>Split used here:</strong> a random 10,000 of the 60,000 training images, 5,000 validation
+            images.</p>
+        """,
+        "used_on": [("pages/dl-fashion.py", "Overfitting")],
+    },
+    "🌼 Flower Photos": {
+        "type": "image",
+        "loader": "flowers",
+        "description": """
+            <h3>🌼 Flower Photos (tf_flowers subset)</h3>
+            <p><strong>Source:</strong> the TensorFlow <em>flower_photos</em> dataset (Flickr photos, CC BY 2.0;
+            attributions in the archive's LICENSE.txt). We use 80 random photos for each of 5 flowers, centre-cropped
+            to 96×96 colour pixels.</p>
+            <p><strong>Extra:</strong> each photo also comes with 1,280 features precomputed by a frozen
+            MobileNetV2 network (pretrained on ImageNet), used for transfer learning.</p>
+        """,
+        "used_on": [("pages/dl-transfer.py", "Transfer Learning")],
     },
 }
 
 
-@st.cache_data
+def image_dataset(loader):
+    """(images for display, labels, class names, training-set labels) for an image dataset."""
+    if loader == "flowers":
+        d = load_flowers()
+        return d["images"], d["labels"], d["classes"], d["labels"]
+    data, classes = (
+        (load_mnist(), DIGIT_CLASSES) if loader == "mnist" else (load_fashion_mnist(), FASHION_CLASSES)
+    )
+    return data.x_val, data.y_val, classes, data.y_train
+
+
+def show_image_dataset(loader):
+    images, labels, classes, train_labels = image_dataset(loader)
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        metric_card("Images (training)", f"{len(train_labels):,}")
+    with c2:
+        metric_card("Image size", "×".join(map(str, images.shape[1:3])) + " px")
+    with c3:
+        metric_card("Classes", f"{len(classes)}")
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    tab_samples, tab_balance, tab_average = st.tabs(
+        ["🖼️ Samples per class", "⚖️ Class balance", "👻 Average image"],
+    )
+    with tab_samples:
+        offset = st.session_state.get("data_offset", 0)
+        if st.button("🎲 Show other examples"):
+            offset = st.session_state.data_offset = np.random.randint(0, 20)
+        for c, name in enumerate(classes):
+            cols = st.columns([1.2] + [1] * 10)
+            cols[0].markdown(f"**{name}**")
+            idx = np.flatnonzero(labels == c)
+            for col, i in zip(cols[1:], np.roll(idx, -offset)[:10], strict=False):
+                img = images[i]
+                col.image(img if img.ndim == 3 and img.shape[2] == 3 else as_display(img), width="stretch")
+    with tab_balance:
+        counts = pd.DataFrame(
+            {"Class": classes, "Images": np.bincount(train_labels, minlength=len(classes))},
+        )
+        st.altair_chart(
+            alt.Chart(counts)
+            .mark_bar(color="#fbbf24")
+            .encode(
+                x=alt.X("Class:N", sort=classes, axis=alt.Axis(labelAngle=0)),
+                y="Images:Q",
+                tooltip=["Class", "Images"],
+            )
+            .properties(height=280),
+            width="stretch",
+        )
+        st.caption(
+            "Every class has about the same number of training images, so plain "
+            "accuracy is a fair score here. With imbalanced classes, a model could "
+            "score high by always guessing the most common class.",
+        )
+    with tab_average:
+        means = [images[labels == c].astype("float32").mean(axis=0) for c in range(len(classes))]
+        if images.ndim == 4 and images.shape[3] == 3:  # noqa: PLR2004
+            means = [m / 255.0 for m in means]
+        else:
+            means = [as_display(m) for m in means]
+        st.image(means, width=90, caption=classes, clamp=True)
+        st.caption(
+            "The pixel-wise average of all images per class. Sharp averages mean the "
+            "images are well aligned (easy for simple models); blurry ones mean a lot "
+            "of variation in position and shape.",
+        )
+
+
+def show_player_dataset():
+    df = generate_ml_data(ROLES)
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        metric_card("Players", f"{len(df)}")
+    with c2:
+        metric_card("Features", "2 (Rush, Rec)")
+    with c3:
+        metric_card("Roles", f"{df['True Role'].nunique()}")
+    st.warning("⚠️ These players are **simulated**: realistic numbers, not real people.")
+    st.altair_chart(
+        alt.Chart(df)
+        .mark_circle(size=60, opacity=0.8)
+        .encode(
+            x=alt.X("Rush:Q", title="Rushing yards per season"),
+            y=alt.Y("Rec:Q", title="Receiving yards per season"),
+            color=alt.Color("True Role:N", legend=alt.Legend(orient="right")),
+            tooltip=["True Role", alt.Tooltip("Rush:Q", format=".0f"), alt.Tooltip("Rec:Q", format=".0f")],
+        )
+        .properties(height=420)
+        .interactive(),
+        width="stretch",
+    )
+    summary = (
+        df.groupby("True Role")[["Rush", "Rec"]]
+        .agg(["count", "mean", "std"])
+        .round(0)
+    )
+    summary.columns = [f"{feat} {stat}" for feat, stat in summary.columns]
+    summary = summary.drop(columns="Rec count").rename(columns={"Rush count": "Players"})
+    st.dataframe(
+        summary.join(pd.Series(ROLE_DESCRIPTIONS, name="What they do")),
+        width="stretch",
+    )
+
+
+ROLE_DESCRIPTIONS = {
+    "Outside WR": "Wide receiver on the outside: catches long passes, almost never runs the ball.",
+    "Slot WR": "Receiver lined up inside: many short catches plus the odd jet sweep run.",
+    "RB (Pure)": "Running back who mostly carries the ball.",
+    "RB (Hybrid)": "Running back who runs *and* catches passes out of the backfield.",
+    "Tight End": "Blocks and catches medium passes; rarely runs.",
+    "QB (Pocket)": "Quarterback who throws from the pocket; few runs, no catches.",
+    "QB (Dual-Threat)": "Quarterback who also runs a lot; no catches.",
+}
+
+
+@st.cache_data(max_entries=1)
 def load_dataset(filepath):
-    df = pd.read_csv(filepath)
+    # Reuse the cached trends data shared with the time-series pages
+    df = load_nfl_trends() if filepath == TRENDS_PATH else pd.read_csv(filepath)
     df["ds"] = pd.to_datetime(df["ds"])
 
-    is_pre, is_reg, is_post = get_detailed_season_flags(df["ds"])
-    df["Phase"] = np.select(
-        [is_reg, is_post, is_pre],
-        ["Regular Season", "Postseason", "Preseason"],
-        default="Off-season",
-    )
+    df["Phase"] = get_phase_labels(df["ds"])
     df["Season_Year"] = get_nfl_season_year(df["ds"])
 
     df["Segment_ID"] = (df["Phase"] != df["Phase"].shift()).cumsum()
@@ -208,7 +284,25 @@ if dataset_choice == "Select a dataset...":
         )
 
 else:
-    df_raw = load_dataset(DATASETS[dataset_choice]["path"])
+    info = DATASETS[dataset_choice]
+    st.caption("Used on these pages:")
+    for col, (page_file, title) in zip(
+        st.columns(len(info["used_on"])),
+        info["used_on"],
+        strict=True,
+    ):
+        col.page_link(page_file, label=title)
+
+    if info["type"] == "image":
+        show_image_dataset(info["loader"])
+    elif info["type"] == "tabular":
+        show_player_dataset()
+    if info["type"] != "timeseries":
+        with st.expander("📖 Source Metadata"):
+            st.markdown(info["description"], unsafe_allow_html=True)
+        st.stop()
+
+    df_raw = load_dataset(info["path"])
 
     st.subheader("🔍 Interactive Data Filters")
 
@@ -237,39 +331,19 @@ else:
 
     if not df_filtered.empty:
         with col1:
-            st.markdown(
-                f'<div class="metric-card">'
-                f'<div class="metric-label">Filtered Days</div>'
-                f'<div class="metric-value">{len(df_filtered)}</div>'
-                f"</div>",
-                unsafe_allow_html=True,
-            )
+            metric_card("Filtered Days", f"{len(df_filtered)}")
         with col2:
-            st.markdown(
-                f'<div class="metric-card">'
-                f'<div class="metric-label">Average Search Score</div>'
-                f'<div class="metric-value">{df_filtered["y"].mean():.2f}</div>'
-                f"</div>",
-                unsafe_allow_html=True,
-            )
+            metric_card("Average Search Score", f"{df_filtered['y'].mean():.2f}")
         with col3:
             max_idx = df_filtered["y"].idxmax()
             peak_score = df_filtered.loc[max_idx, "y"]
-            st.markdown(
-                f'<div class="metric-card">'
-                f'<div class="metric-label">Peak Search Score</div>'
-                f'<div class="metric-value">{peak_score:.1f}</div>'
-                f"</div>",
-                unsafe_allow_html=True,
-            )
+            metric_card("Peak Search Score", f"{peak_score:.1f}")
         with col4:
             peak_date = df_filtered.loc[max_idx, "ds"].strftime("%b %d, %Y")
-            st.markdown(
-                f'<div class="metric-card">'
-                f'<div class="metric-label">Peak Score Date</div>'
-                f'<div class="metric-value" style="font-size: 1.45rem; padding-top: 0.3rem;">{peak_date}</div>'
-                f"</div>",
-                unsafe_allow_html=True,
+            metric_card(
+                "Peak Score Date",
+                peak_date,
+                value_style="font-size: 1.45rem; padding-top: 0.3rem;",
             )
     else:
         st.warning("Please select a valid date range to view statistical metrics.")
@@ -379,7 +453,7 @@ else:
                 ]
                 visible_sbs = [
                     pd.Timestamp(s)
-                    for s in sb_dates
+                    for s in SB_DATES
                     if pd.Timestamp(start_date)
                     <= pd.Timestamp(s)
                     <= pd.Timestamp(end_date)

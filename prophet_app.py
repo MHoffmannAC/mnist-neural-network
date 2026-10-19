@@ -1,5 +1,7 @@
 import streamlit as st
 
+from pages.utils.state import enter_page
+
 
 def main() -> None:
     st.set_page_config(layout="wide")
@@ -25,13 +27,13 @@ def main() -> None:
     page = st.navigation(
         [
             st.Page(
-                "pages/start.py",
+                "pages/start_prophet.py",
                 title="Homepage",
                 icon=":material/house:",
                 default=True,
             ),
             st.Page(
-                "pages/data.py",
+                "pages/data_prophet.py",
                 title="Data",
                 icon=":material/description:",
             ),
@@ -44,6 +46,7 @@ def main() -> None:
         expanded=True,
     )
 
+    enter_page(page.title)
     page.run()
 
 
