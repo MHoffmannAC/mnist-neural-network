@@ -5,132 +5,176 @@ import streamlit as st
 from sklearn.mixture import GaussianMixture
 from sklearn.preprocessing import StandardScaler
 
-from pages.utils.ml import generate_ml_data, select_roles
-
-# --- Page Configuration ---
-st.set_page_config(layout="wide", page_title="GMM NFL Playground")
-
-# Custom CSS for the Playground aesthetic
-st.markdown(
-    """
-<style>
-    .reportview-container {
-        background-color: #0f172a;
-        color: #e2e8f0;
-    }
-    h1, h2, h3 {
-        color: #f8fafc;
-        font-family: 'Inter', sans-serif;
-    }
-    .metric-card {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 0.5rem;
-        padding: 1.5rem;
-        text-align: center;
-        border-top: 4px solid #8b5cf6;
-    }
-    .metric-value {
-        font-size: 2rem;
-        font-weight: bold;
-        color: #a78bfa;
-    }
-    .metric-label {
-        font-size: 0.9rem;
-        color: #94a3b8;
-    }
-</style>
-""",
-    unsafe_allow_html=True,
+from pages.utils.ml import (
+    FEATURES,
+    cluster_match_section,
+    generate_ml_data,
+    k_selection_section,
+    role_scale,
+    select_roles,
+)
+from pages.utils.ui import (
+    advanced_mode,
+    apply_base_css,
+    metric_card,
+    page_intro,
+    preset_buttons,
+    takeaway,
+    term,
 )
 
+st.set_page_config(layout="wide", page_title="GMM NFL Playground")
+apply_base_css("purple")
+
+COV_HELP = {
+    "full": "Each cloud can be any ellipse, stretched and tilted in any direction.",
+    "tied": "All clouds share the same ellipse shape and tilt.",
+    "diag": "Ellipses may be stretched, but only along the axes (no tilt).",
+    "spherical": "Every cloud is a circle (like K-Means, but soft).",
+}
+
+
+def full_covariances(gmm, n_features=2):
+    """One 2x2 covariance matrix per component, whatever the covariance type."""
+    cov, k = gmm.covariances_, gmm.n_components
+    if gmm.covariance_type == "full":
+        return cov
+    if gmm.covariance_type == "tied":
+        return np.repeat(cov[None], k, axis=0)
+    if gmm.covariance_type == "diag":
+        return np.array([np.diag(c) for c in cov])
+    return np.array([np.eye(n_features) * c for c in cov])
+
+
+def ellipse_points(gmm, scaler, n_std=2.0, n_points=60):
+    """Outline of each Gaussian (2 standard deviations), back in raw yards."""
+    rows = []
+    angles = np.linspace(0, 2 * np.pi, n_points)
+    circle = np.stack([np.cos(angles), np.sin(angles)])
+    scale = np.diag(scaler.scale_)
+    for i, (mean, cov) in enumerate(
+        zip(gmm.means_, full_covariances(gmm), strict=True),
+    ):
+        cov_raw = scale @ cov @ scale
+        mean_raw = mean * scaler.scale_ + scaler.mean_
+        vals, vecs = np.linalg.eigh(cov_raw)
+        outline = (vecs @ np.diag(n_std * np.sqrt(np.maximum(vals, 0))) @ circle).T
+        outline += mean_raw
+        rows.extend(
+            {"Rush": x, "Rec": y, "Gaussian_Label": f"Gaussian {i}", "order": j}
+            for j, (x, y) in enumerate(outline)
+        )
+    return pd.DataFrame(rows)
+
+
 # --- Sidebar ---
+st.session_state.setdefault("gmm_k", 4)
+st.session_state.setdefault("gmm_cov", "full")
+
 with st.sidebar:
     st.title("🟣 GMM Hyperparameters")
-
+    advanced = advanced_mode()
     selected_roles = select_roles()
 
     st.markdown("---")
     st.subheader("2. GMM Configuration")
-
-    n_components = st.slider("Number of Gaussians (K)", 2, 8, 4)
-
-    covariance_type = st.selectbox(
-        "Covariance Type",
-        ["full", "tied", "diag", "spherical"],
-        index=0,
-        help="Full allows ellipses to be oriented in any direction. Diag constrains them to be axis-aligned.",
+    n_components = st.slider(
+        "Number of Gaussians (K)",
+        2,
+        8,
+        key="gmm_k",
+        help="How many overlapping 'clouds' the model may use. The section *How "
+        "many clusters?* below helps choose.",
     )
-
-    st.markdown("---")
-    st.info("""
-    **Gaussian Mixture Models** (GMM) assume the data is composed of $K$ overlapping probability distributions.
-    
-    Unlike K-Means, GMM allows for **soft assignment**, meaning a player can belong 70% to Cluster A and 30% to Cluster B.
-    """)
+    covariance_type = st.selectbox(
+        "Covariance Type (cloud shape)",
+        list(COV_HELP),
+        key="gmm_cov",
+        help=" ".join(f"**{k}**: {v}" for k, v in COV_HELP.items()),
+    )
+    seed, n_init = 42, 1
+    if advanced:
+        seed = st.number_input(
+            "Random seed",
+            0,
+            999,
+            42,
+            help="GMM starts from random positions; another seed can give another result.",
+        )
+        n_init = st.slider(
+            "Restarts (n_init)",
+            1,
+            10,
+            1,
+            help="Fit the model several times from different starts and keep the best.",
+        )
 
 # --- Main Layout ---
 st.title("🧠 Gaussian Mixture Model (GMM) Playground")
-st.markdown("### Soft Clustering & Probabilistic Player Archetypes")
+page_intro(
+    "A GMM assumes the players come from **K overlapping clouds** (Gaussian "
+    "distributions), each with its own centre and ellipse shape. Unlike K-Means, the "
+    "assignment is **soft**: a hybrid player can belong 70% to one cloud and 30% to "
+    "another.",
+    [
+        "Compare **K too small**, **just right** and **too big** below. Watch the "
+        "ellipses and the match with the real roles.",
+        "Switch the **cloud shape** between *spherical* and *full*: circles vs. "
+        "tilted ellipses.",
+        "Add **RB (Hybrid)** and look at the *Identity Crisis* table: which players "
+        "is the model unsure about?",
+    ],
+)
+st.markdown("**Try this** (with the default 4 roles):")
+preset_buttons(
+    {
+        "K too small (2)": {"gmm_k": 2, "gmm_cov": "full"},
+        "K just right (4)": {"gmm_k": 4, "gmm_cov": "full"},
+        "K too big (7)": {"gmm_k": 7, "gmm_cov": "full"},
+        "Circles only (K=4, spherical)": {"gmm_k": 4, "gmm_cov": "spherical"},
+    },
+)
 
 if not selected_roles:
     st.warning("Please select at least one player group in the sidebar.")
     st.stop()
 
-df = generate_ml_data(selected_roles)
+df = generate_ml_data(selected_roles).copy()
 scaler = StandardScaler()
-X_scaled = scaler.fit_transform(df[["Rush", "Rec"]])
+X_scaled = scaler.fit_transform(df[FEATURES])
 
-# --- GMM Logic ---
 gmm = GaussianMixture(
     n_components=n_components,
     covariance_type=covariance_type,
-    random_state=42,
+    random_state=seed,
+    n_init=n_init,
     max_iter=100,
-)
-gmm.fit(X_scaled)
+).fit(X_scaled)
 df["Cluster"] = gmm.predict(X_scaled)
-
-# Probabilities
 probs = gmm.predict_proba(X_scaled)
-df["Confidence"] = np.max(probs, axis=1)
-# Create a string for probabilities to show in tooltip
+df["Confidence"] = probs.max(axis=1)
 df["Prob_String"] = [
-    ", ".join([f"G{i}: {p:.1%}" for i, p in enumerate(row)]) for row in probs
+    ", ".join(f"G{i}: {p:.0%}" for i, p in enumerate(row) if p >= 0.01)  # noqa: PLR2004
+    for row in probs
 ]
+df["Gaussian_Label"] = df["Cluster"].apply(lambda x: f"Gaussian {x}")
 
-# --- Metrics ---
 m1, m2, m3 = st.columns(3)
 with m1:
-    st.markdown(
-        f"""<div class="metric-card"><div class="metric-label">Likelihood (Log)</div><div class="metric-value">{gmm.lower_bound_:.2f}</div></div>""",
-        unsafe_allow_html=True,
-    )
+    metric_card("BIC", f"{gmm.bic(X_scaled):,.0f}")
 with m2:
-    st.markdown(
-        f"""<div class="metric-card"><div class="metric-label">Avg Confidence</div><div class="metric-value">{df["Confidence"].mean():.1%}</div></div>""",
-        unsafe_allow_html=True,
-    )
+    metric_card("Avg Confidence", f"{df['Confidence'].mean():.1%}")
 with m3:
-    st.markdown(
-        f"""<div class="metric-card"><div class="metric-label">Total Players</div><div class="metric-value">{len(df)}</div></div>""",
-        unsafe_allow_html=True,
-    )
-
-st.markdown("<br>", unsafe_allow_html=True)
+    metric_card("Total Players", f"{len(df)}")
+st.caption(f"BIC: {term('bic')}")
 
 col_plot, col_analysis = st.columns([2.5, 1])
-
 with col_plot:
-    # --- Altair Visualization ---
-    df["Gaussian_Label"] = df["Cluster"].apply(lambda x: f"Gaussian {x}")
-
-    color_scale = alt.Scale(scheme="tableau10")
-
-    # Scatter plot where size depends on confidence
+    labels = [f"Gaussian {i}" for i in range(n_components)]
+    color_scale = alt.Scale(domain=labels, scheme="tableau10")
     scatter = (
         alt.Chart(df)
-        .mark_circle(size=100, stroke="white", strokeWidth=0.5)
+        .mark_circle(stroke="white", strokeWidth=0.5)
         .encode(
             x=alt.X("Rush:Q", title="Rushing Yards"),
             y=alt.Y("Rec:Q", title="Receiving Yards"),
@@ -142,52 +186,89 @@ with col_plot:
             size=alt.Size(
                 "Confidence:Q",
                 scale=alt.Scale(range=[40, 300]),
-                title="Confidence Score",
+                title="Confidence",
             ),
             opacity=alt.condition(
-                alt.datum.Confidence < 0.6,
+                alt.datum.Confidence < 0.6,  # noqa: PLR2004
                 alt.value(0.5),
                 alt.value(0.9),
             ),
             tooltip=["True Role", "Rush", "Rec", "Gaussian_Label", "Prob_String"],
         )
-        .properties(width="container", height=600)
-        .interactive()
     )
-
-    st.altair_chart(scatter, width="stretch")
+    ellipses = (
+        alt.Chart(ellipse_points(gmm, scaler))
+        .mark_line(strokeWidth=2, strokeDash=[6, 3])
+        .encode(
+            x="Rush:Q",
+            y="Rec:Q",
+            color=alt.Color("Gaussian_Label:N", scale=color_scale),
+            detail="Gaussian_Label:N",
+            order="order:Q",
+        )
+    )
+    st.altair_chart(
+        (ellipses + scatter).properties(height=560).interactive(),
+        width="stretch",
+    )
+    st.caption(
+        f"Dashed lines: each cloud's shape (2 standard deviations). "
+        f"**{covariance_type}**: {COV_HELP[covariance_type]} Small, faded dots are "
+        "players the model is unsure about.",
+    )
 
 with col_analysis:
     st.subheader("Probabilistic Analysis")
     st.write(
-        "GMM is perfect for **Hybrid Roles**. Look for players with smaller dots—these are players the model is unsure about.",
+        "GMM is great for **hybrid roles**: players between two clouds get split "
+        "probabilities instead of a hard label.",
     )
-
-    # Show lowest confidence players (the hybrids)
     low_conf = df.sort_values("Confidence").head(5)[
-        ["True Role", "Confidence", "Gaussian_Label"]
+        ["True Role", "Confidence", "Prob_String"]
     ]
     st.markdown("**Top 5 'Identity Crisis' Players:**")
-    st.dataframe(low_conf, width="stretch", hide_index=True)
-
-    st.markdown("---")
-    st.subheader("Covariance Influence")
-    if covariance_type == "full":
-        st.write(
-            "Using **Full** covariance allows the 'clouds' to rotate. This captures the correlation between rushing and receiving.",
+    st.dataframe(
+        low_conf.style.format({"Confidence": "{:.0%}"}),
+        width="stretch",
+        hide_index=True,
+    )
+    with st.expander("👀 Peek: the real roles"):
+        st.altair_chart(
+            alt.Chart(df)
+            .mark_circle(size=40, opacity=0.8)
+            .encode(
+                x=alt.X("Rush:Q", title="Rush"),
+                y=alt.Y("Rec:Q", title="Rec"),
+                color=alt.Color(
+                    "True Role:N",
+                    scale=role_scale(selected_roles),
+                    legend=alt.Legend(orient="bottom", columns=1, title=None),
+                ),
+            )
+            .properties(height=260),
+            width="stretch",
         )
-    elif covariance_type == "diag":
-        st.write(
-            "Using **Diag** covariance forces the 'clouds' to align with the axes. This ignores correlation.",
-        )
 
-# --- Detailed Breakdown Expander ---
-with st.expander("📊 View Composition Matrix"):
-    st.write("Which Gaussian 'captured' which real-world role?")
-    crosstab = pd.crosstab(df["True Role"], df["Gaussian_Label"])
-    st.table(crosstab)
+# --- Clusters vs. real roles ---
+st.header("🎯 Gaussians vs. real roles")
+cluster_match_section(
+    df["True Role"],
+    df["Gaussian_Label"],
+    "the mixture",
+    "Uses each player's most likely Gaussian.",
+)
 
-st.markdown("---")
-st.caption(
-    "Gaussian Mixture Models use the Expectation-Maximization (EM) algorithm to find the parameters of the distributions that best represent the data.",
+# --- How many clusters? ---
+st.header("🔢 How many clusters?")
+st.write(
+    "Without labels, we fit a GMM for every K from 2 to 8 (with *full* cloud shapes) "
+    "and compare scores. The **BIC** rewards a good fit but punishes extra clouds, so "
+    "its minimum is a good guess for K.",
+)
+k_selection_section(X_scaled, n_components, "gmm")
+
+takeaway(
+    "A GMM is a 'soft' K-Means with flexible ellipse shapes: it tells you how sure it "
+    "is about each player, which is exactly what you want for hybrid roles. You still "
+    "choose K, and the BIC helps you do it without labels.",
 )

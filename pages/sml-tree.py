@@ -4,47 +4,35 @@ import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
-from sklearn.preprocessing import LabelEncoder
 from sklearn.tree import DecisionTreeClassifier, export_text
 
-from pages.utils.ml import generate_ml_data, select_roles
+from pages.utils.ml import (
+    DEFAULT_ROLES,
+    OVERLAP_ROLES,
+    classification_report_section,
+    generate_ml_data,
+    role_scale,
+    score_cards,
+    select_roles,
+    split_players,
+    test_size_control,
+)
+from pages.utils.ui import (
+    advanced_mode,
+    apply_base_css,
+    metric_card,
+    page_intro,
+    preset_buttons,
+    takeaway,
+    term,
+)
 
 # --- Page Configuration ---
 st.set_page_config(layout="wide", page_title="Decision Tree NFL Playground")
-
-# Custom CSS for the Playground aesthetic
+apply_base_css("green")
 st.markdown(
     """
 <style>
-    .reportview-container {
-        background-color: #0f172a;
-        color: #e2e8f0;
-    }
-    h1, h2, h3 {
-        color: #f8fafc;
-        font-family: 'Inter', sans-serif;
-    }
-    .metric-card {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 0.5rem;
-        padding: 1.2rem;
-        text-align: center;
-        border-bottom: 4px solid #10b981;
-    }
-    .metric-value {
-        font-size: 1.8rem;
-        font-weight: bold;
-        color: #34d399;
-    }
-    .metric-label {
-        font-size: 0.85rem;
-        color: #94a3b8;
-    }
-    .stButton>button {
-        width: 100%;
-        border-radius: 20px;
-    }
     .rules-container {
         background-color: #111827;
         border: 1px solid #374151;
@@ -63,58 +51,87 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+FEATURES = ["Rush", "Rec"]
+MAX_DEPTH = 15
+
+
+def preset(depth):
+    return {
+        "dt_roles": OVERLAP_ROLES,
+        "dt_depth": depth,
+        "dt_mode": "Exact (Full Tree)",
+        "dt_is_training": False,
+        "dt_current_depth": 1,
+    }
+
+
+PRESETS = {
+    "🪵 Stump (depth 1)": preset(1),
+    "✅ Just right (depth 2)": preset(2),
+    "🌲 Overgrown (depth 15)": preset(15),
+}
+
 # --- Initialization & Session State ---
-if "dt_is_training" not in st.session_state:
-    st.session_state.dt_is_training = False
-if "dt_current_depth" not in st.session_state:
-    st.session_state.dt_current_depth = 1
-if "dt_history" not in st.session_state:
-    st.session_state.dt_history = []
+for key, default in {
+    "dt_roles": DEFAULT_ROLES,
+    "dt_depth": 5,
+    "dt_mode": "Exact (Full Tree)",
+    "dt_is_training": False,
+    "dt_current_depth": 1,
+}.items():
+    st.session_state.setdefault(key, default)
 
 # --- Sidebar ---
 with st.sidebar:
     st.title("🌳 Decision Tree Hyperparameters")
+    advanced = advanced_mode()
 
-    selected_roles = select_roles()
+    selected_roles = select_roles(key="dt_roles")
+    test_size = test_size_control()
 
     st.markdown("---")
     st.subheader("2. Execution Mode")
     mode = st.radio(
         "Model Logic",
         ["Exact (Full Tree)", "Iterative (Growth)"],
+        key="dt_mode",
         help="Exact shows the tree at its final depth. Iterative shows the tree growing level by level.",
     )
 
     st.markdown("---")
     st.subheader("3. Tree Tuning")
-
     max_depth_target = st.slider(
         "Max Depth",
         1,
-        15,
-        5,
-        help="The maximum depth of the tree. Deeper trees are more complex but can overfit.",
+        MAX_DEPTH,
+        key="dt_depth",
+        help="How many yes/no questions the tree may ask in a row. Deeper trees fit "
+        "the training players better but can overfit. " + term("overfitting"),
     )
 
-    criterion = st.selectbox(
-        "Split Criterion",
-        ["gini", "entropy"],
-        index=0,
-        help="Gini measures impurity; Entropy measures information gain.",
-    )
-
-    min_samples_split = st.slider("Min Samples to Split", 2, 20, 5)
-
-    show_lines = st.checkbox(
-        "Show Decision Lines",
-        value=True,
-        help="Draw the lines where the tree makes its cuts.",
-    )
-
-    if mode == "Iterative (Growth)":
-        st.markdown("---")
-        st.subheader("4. Animation Speed")
-        step_delay = st.slider("Step Delay (seconds)", 0.1, 3.0, 1.0)
+    criterion, min_samples_split, show_lines, step_delay = "gini", 2, True, 1.0
+    if advanced:
+        criterion = st.selectbox(
+            "Split Criterion",
+            ["gini", "entropy"],
+            index=0,
+            help="Gini measures impurity; Entropy measures information gain.",
+        )
+        min_samples_split = st.slider(
+            "Min Samples to Split",
+            2,
+            20,
+            2,
+            help="A node with fewer training players than this is not split further. "
+            "Larger values keep the tree simpler.",
+        )
+        show_lines = st.checkbox(
+            "Show Decision Lines",
+            value=True,
+            help="Draw the lines where the tree makes its cuts.",
+        )
+        if mode == "Iterative (Growth)":
+            step_delay = st.slider("Step Delay (seconds)", 0.1, 3.0, 1.0)
 
     st.markdown("---")
 
@@ -134,113 +151,100 @@ with st.sidebar:
             if st.button("♻️ Reset"):
                 st.session_state.dt_is_training = False
                 st.session_state.dt_current_depth = 1
-                st.session_state.dt_history = []
                 st.rerun()
     else:
         st.info("Exact mode computes the tree for the full depth instantly.")
 
 # --- Data Prep ---
+st.title("🌳 Decision Tree NFL Playground")
+page_intro(
+    "A decision tree classifies players by asking a series of yes/no questions, such "
+    "as *Rushing yards > 400?*. Each question splits the players into two groups, "
+    "until every group is (almost) one role. We train it on 70% of the players and "
+    "test it on the 30% it has never seen.",
+    [
+        "Click **🪵 Stump**: with only one question the tree can't tell four roles "
+        "apart (*underfitting*).",
+        "Click **✅ Just right**, then **🌲 Overgrown**: training accuracy climbs to "
+        "100%, but what happens to the **test** accuracy?",
+        "Look at the *Accuracy vs. depth* chart: where does the test curve peak?",
+        "Switch to **Iterative (Growth)** to watch the tree add one level at a time.",
+    ],
+)
+st.markdown("**Try this:**")
+preset_buttons(PRESETS)
+
 if len(selected_roles) < 2:
-    st.title("🌳 Decision Tree NFL Playground")
     st.warning(
         "Please select at least **two** roles in the sidebar to perform classification.",
     )
     st.stop()
 
 df = generate_ml_data(selected_roles)
-X = df[["Rush", "Rec"]]
-y = df["True Role"]
-
-le = LabelEncoder()
-y_encoded = le.fit_transform(y)
+train, test, df = split_players(df, test_size)
+X_train, y_train = train[FEATURES], train["True Role"]
+X_test, y_test = test[FEATURES], test["True Role"]
 
 # --- Decision Tree Logic ---
 current_depth = (
     max_depth_target
     if mode == "Exact (Full Tree)"
-    else st.session_state.dt_current_depth
+    else min(st.session_state.dt_current_depth, max_depth_target)
 )
 
-model = DecisionTreeClassifier(
-    criterion=criterion,
-    max_depth=current_depth,
-    min_samples_split=min_samples_split,
+
+def fit_tree(depth):
+    return DecisionTreeClassifier(
+        criterion=criterion,
+        max_depth=depth,
+        min_samples_split=min_samples_split,
+        random_state=42,
+    ).fit(X_train, y_train)
+
+
+model = fit_tree(current_depth)
+train_acc = model.score(X_train, y_train)
+test_acc = model.score(X_test, y_test)
+
+# Train/test accuracy for every depth: the classic overfitting curve
+depth_curve = pd.DataFrame(
+    [
+        {"Depth": d, "Split": split, "Accuracy": m.score(X, y)}
+        for d in range(1, MAX_DEPTH + 1)
+        for m in [fit_tree(d)]
+        for split, X, y in (("Train", X_train, y_train), ("Test", X_test, y_test))
+    ],
 )
-model.fit(X, y_encoded)
-accuracy = model.score(X, y_encoded)
 
 
 # --- Extracting Split Lines for Visualization ---
 def get_split_lines(tree, node_id, x_min, x_max, y_min, y_max, lines):
     # If leaf node, stop
-    if tree.feature[node_id] == -2:
+    if tree.feature[node_id] == -2:  # noqa: PLR2004
         return
 
     feature = tree.feature[node_id]
     threshold = tree.threshold[node_id]
 
     if feature == 0:  # Rushing Yards Split (Vertical Line)
-        lines.append(
-            {
-                "x1": threshold,
-                "x2": threshold,
-                "y1": y_min,
-                "y2": y_max,
-                "depth": node_id,
-            },
-        )
-        # Recurse children with new boundaries
+        lines.append({"x1": threshold, "x2": threshold, "y1": y_min, "y2": y_max})
         get_split_lines(
-            tree,
-            tree.children_left[node_id],
-            x_min,
-            threshold,
-            y_min,
-            y_max,
-            lines,
+            tree, tree.children_left[node_id], x_min, threshold, y_min, y_max, lines
         )
         get_split_lines(
-            tree,
-            tree.children_right[node_id],
-            threshold,
-            x_max,
-            y_min,
-            y_max,
-            lines,
+            tree, tree.children_right[node_id], threshold, x_max, y_min, y_max, lines
         )
     else:  # Receiving Yards Split (Horizontal Line)
-        lines.append(
-            {
-                "x1": x_min,
-                "x2": x_max,
-                "y1": threshold,
-                "y2": threshold,
-                "depth": node_id,
-            },
-        )
-        # Recurse children with new boundaries
+        lines.append({"x1": x_min, "x2": x_max, "y1": threshold, "y2": threshold})
         get_split_lines(
-            tree,
-            tree.children_left[node_id],
-            x_min,
-            x_max,
-            y_min,
-            threshold,
-            lines,
+            tree, tree.children_left[node_id], x_min, x_max, y_min, threshold, lines
         )
         get_split_lines(
-            tree,
-            tree.children_right[node_id],
-            x_min,
-            x_max,
-            threshold,
-            y_max,
-            lines,
+            tree, tree.children_right[node_id], x_min, x_max, threshold, y_max, lines
         )
 
 
-# --- UI Header ---
-st.title("🌳 Decision Tree NFL Playground")
+# --- Status ---
 if mode == "Iterative (Growth)":
     if st.session_state.dt_current_depth >= max_depth_target:
         status_text = "✅ Depth Reached"
@@ -249,7 +253,7 @@ if mode == "Iterative (Growth)":
     else:
         status_text = "🟡 Idle"
     st.markdown(
-        f"**Current Depth:** `{st.session_state.dt_current_depth} / {max_depth_target}` | Status: {status_text}",
+        f"**Current Depth:** `{current_depth} / {max_depth_target}` | Status: {status_text}",
     )
 else:
     st.markdown(f"**Status:** ✅ Full Tree Computed (Depth: {max_depth_target})")
@@ -258,7 +262,6 @@ else:
 x_max_val = df["Rush"].max() + 150
 y_max_val = df["Rec"].max() + 150
 
-# --- Get the Lines ---
 split_lines = []
 get_split_lines(model.tree_, 0, 0, x_max_val, 0, y_max_val, split_lines)
 lines_df = pd.DataFrame(split_lines)
@@ -266,47 +269,24 @@ lines_df = pd.DataFrame(split_lines)
 # --- Decision Boundary Background Calculation ---
 h = 20
 xx, yy = np.meshgrid(np.arange(0, x_max_val, h), np.arange(0, y_max_val, h))
-grid_points = np.c_[xx.ravel(), yy.ravel()]
-Z_encoded = model.predict(grid_points)
-Z = le.inverse_transform(Z_encoded)
-
-grid_df = pd.DataFrame(
-    {
-        "Rush": xx.ravel(),
-        "Rec": yy.ravel(),
-        "Rush2": xx.ravel() + h,
-        "Rec2": yy.ravel() + h,
-        "Predicted_Role": Z,
-    },
-)
+grid_df = pd.DataFrame({"Rush": xx.ravel(), "Rec": yy.ravel()})
+grid_df["Predicted_Role"] = model.predict(grid_df[FEATURES])
+grid_df["Rush2"] = grid_df["Rush"] + h
+grid_df["Rec2"] = grid_df["Rec"] + h
 
 # --- Main Columns ---
+score_cards(train_acc, test_acc)
 col_viz, col_rules = st.columns([2, 1])
 
 with col_viz:
-    # --- Metrics ---
-    m1, m2, m3 = st.columns(3)
+    m1, m2 = st.columns(2)
     with m1:
-        st.markdown(
-            f"""<div class="metric-card"><div class="metric-label">Accuracy</div><div class="metric-value">{accuracy:.1%}</div></div>""",
-            unsafe_allow_html=True,
-        )
+        metric_card("Total Nodes", f"{model.tree_.node_count}")
     with m2:
-        st.markdown(
-            f"""<div class="metric-card"><div class="metric-label">Total Nodes</div><div class="metric-value">{model.tree_.node_count}</div></div>""",
-            unsafe_allow_html=True,
-        )
-    with m3:
-        st.markdown(
-            f"""<div class="metric-card"><div class="metric-label">Total Cuts</div><div class="metric-value">{len(lines_df)}</div></div>""",
-            unsafe_allow_html=True,
-        )
-
+        metric_card("Total Cuts", f"{len(lines_df)}")
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # --- Visualization ---
-    color_scale = alt.Scale(domain=selected_roles, scheme="tableau10")
-
+    color_scale = role_scale(selected_roles)
     background = (
         alt.Chart(grid_df)
         .mark_rect(opacity=0.3)
@@ -327,78 +307,101 @@ with col_viz:
             tooltip=alt.value(None),
         )
     )
-
     points = (
         alt.Chart(df)
-        .mark_circle(size=75, stroke="black", strokeWidth=0.5)
+        .mark_point(size=80, filled=True, opacity=0.95)
         .encode(
             x="Rush:Q",
             y="Rec:Q",
             color=alt.Color("True Role:N", scale=color_scale, title="Real Role"),
-            tooltip=["True Role", "Rush", "Rec"],
+            shape=alt.Shape(
+                "Split:N",
+                scale=alt.Scale(domain=["Train", "Test"], range=["circle", "diamond"]),
+                title="Split",
+            ),
+            stroke=alt.condition(
+                alt.datum.Split == "Test", alt.value("white"), alt.value("black")
+            ),
+            strokeWidth=alt.condition(
+                alt.datum.Split == "Test", alt.value(1.5), alt.value(0.5)
+            ),
+            tooltip=["True Role", "Split", "Rush", "Rec"],
         )
     )
 
-    # Decision Lines Layer
     layers = [background]
-
     if show_lines and not lines_df.empty:
-        # We draw the lines. Older nodes (lower ID) get more opacity to show importance
-        lines_layer = (
+        layers.append(
             alt.Chart(lines_df)
-            .mark_rule(color="white")
-            .encode(
-                x="x1:Q",
-                x2="x2:Q",
-                y="y1:Q",
-                y2="y2:Q",
-                strokeWidth=alt.value(2),
-                opacity=alt.value(0.6),
-            )
+            .mark_rule(color="white", strokeWidth=2, opacity=0.6)
+            .encode(x="x1:Q", x2="x2:Q", y="y1:Q", y2="y2:Q"),
         )
-        layers.append(lines_layer)
-
     layers.append(points)
 
     st.altair_chart(
         alt.layer(*layers).properties(width="container", height=500).interactive(),
         width="stretch",
     )
+    st.caption(
+        "Circles: training players (the tree learns from them). Diamonds with a white "
+        "outline: test players (only used to check the tree).",
+    )
 
 with col_rules:
     st.subheader("📜 Current Decision Rules")
-    st.write("This is the 'if-then' logic generated so far:")
-
-    # Export tree rules to text
+    st.write("This is the 'if-then' logic learned from the training players:")
     raw_rules = export_text(model, feature_names=["Rushing Yards", "Receiving Yards"])
-
-    formatted_rules = raw_rules
-    for i in sorted(range(len(le.classes_)), reverse=True):
-        formatted_rules = formatted_rules.replace(
-            f"class: {i}",
-            f"Predict: {le.classes_[i]}",
-        )
-
+    formatted_rules = raw_rules.replace("class: ", "Predict: ")
     st.markdown(
         f"""<div class="rules-container">{formatted_rules}</div>""",
         unsafe_allow_html=True,
     )
-
     st.info(
         """White lines show exactly where the model divides the space.
         Each line is constrained by the lines that came before it.""",
     )
 
-# --- Training / Growth Loop ---
-if mode == "Iterative (Growth)" and st.session_state.dt_is_training:
-    if st.session_state.dt_current_depth < max_depth_target:
-        time.sleep(step_delay)
-        st.session_state.dt_current_depth += 1
-        st.session_state.dt_history.append(accuracy)
-        st.rerun()
-    else:
-        st.session_state.dt_is_training = False
-        st.rerun()
+# --- Accuracy vs. depth ---
+st.subheader("📈 Accuracy vs. depth")
+shown = (
+    depth_curve
+    if mode == "Exact (Full Tree)"
+    else depth_curve[depth_curve["Depth"] <= current_depth]
+)
+curve = (
+    alt.Chart(shown)
+    .mark_line(point=True)
+    .encode(
+        x=alt.X("Depth:O", axis=alt.Axis(labelAngle=0), title="Max Depth"),
+        y=alt.Y("Accuracy:Q", axis=alt.Axis(format=".0%"), scale=alt.Scale(zero=False)),
+        color=alt.Color(
+            "Split:N",
+            scale=alt.Scale(domain=["Train", "Test"], range=["#34d399", "#f472b6"]),
+            legend=alt.Legend(orient="top", title=None),
+        ),
+        tooltip=["Depth", "Split", alt.Tooltip("Accuracy:Q", format=".1%")],
+    )
+)
+marker = (
+    alt.Chart(pd.DataFrame({"Depth": [current_depth]}))
+    .mark_rule(color="#f8fafc", strokeDash=[4, 4])
+    .encode(x="Depth:O")
+)
+st.altair_chart((curve + marker).properties(height=260), width="stretch")
+best_depth = int(
+    depth_curve[depth_curve["Split"] == "Test"]
+    .sort_values("Accuracy")
+    .iloc[-1]["Depth"],
+)
+st.caption(
+    "Green: accuracy on the training players. Pink: accuracy on the test players. "
+    "Deeper trees keep improving on the training players, but after a point they only "
+    f"memorise noise and the test accuracy stops improving or drops. Here the best "
+    f"test accuracy is reached at depth **{best_depth}** (dashed line: your tree).",
+)
+
+st.subheader("🔎 Where does the tree go wrong?")
+classification_report_section(y_test, model.predict(X_test))
 
 # --- Explanation Section ---
 st.markdown("---")
@@ -422,3 +425,19 @@ with col_exp2:
     previous decisions. This is the core of how decision trees build complex boundaries
     out of simple rules.
     """)
+
+takeaway(
+    "Never judge a model on the data it was trained on. A deep enough tree can carve "
+    "out a box for every single training player and reach 100% training accuracy; "
+    "only the test players reveal whether it learned the roles or just memorised.",
+)
+
+# --- Training / Growth Loop ---
+if mode == "Iterative (Growth)" and st.session_state.dt_is_training:
+    if st.session_state.dt_current_depth < max_depth_target:
+        time.sleep(step_delay)
+        st.session_state.dt_current_depth += 1
+        st.rerun()
+    else:
+        st.session_state.dt_is_training = False
+        st.rerun()
