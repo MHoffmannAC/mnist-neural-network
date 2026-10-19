@@ -22,18 +22,22 @@ from prophet import Prophet
 from prophet.utilities import regressor_coefficients
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 
+from pages.utils.nfl_schedule import DRAFT_DATES, SB_DATES, get_detailed_season_flags
+from pages.utils.ts import load_nfl_trends as load_shared_trends
+from pages.utils.ui import (
+    advanced_mode,
+    apply_base_css,
+    page_intro,
+    preset_buttons,
+    takeaway,
+    term,
+)
+
 # --- Constants and Page Configuration ---
 # --------------------------------------------------------------------------
 
 # --- Page Config ---
 st.set_page_config(layout="wide", page_title="Prophet NFL Playground")
-
-# --- Date Constants ---
-AUGUST = 8
-SEPTEMBER = 9
-DECEMBER = 12
-JANUARY = 1
-FEBRUARY = 2
 
 # --- Model Hyperparameter Defaults ---
 DEFAULT_FOURIER_YEAR = 10
@@ -47,54 +51,6 @@ DEFAULT_HOLIDAY_PRIOR = 10.0
 # --- Miscellaneous Constants ---
 CUSTOM_RANGE_DATE_COUNT = 2
 
-
-# --------------------------------------------------------------------------
-# --- NFL Schedule and Holiday Data ---
-# --------------------------------------------------------------------------
-
-# Hardcoded NFL schedule data. For a production system, this might be sourced
-# from a separate file (e.g., CSV, JSON) or a database.
-# fmt: off
-_NFL_SCHEDULE = [
-    ("2009-04-25", "2009-08-13", "2009-09-10", "2010-01-09", "2010-02-07"),
-    ("2010-04-22", "2010-08-12", "2010-09-09", "2011-01-08", "2011-02-06"),
-    ("2011-04-28", "2011-08-11", "2011-09-08", "2012-01-07", "2012-02-05"),
-    ("2012-04-26", "2012-08-09", "2012-09-05", "2013-01-05", "2013-02-03"),
-    ("2013-04-25", "2013-08-08", "2013-09-05", "2014-01-04", "2014-02-02"),
-    ("2014-05-08", "2014-08-07", "2014-09-04", "2015-01-03", "2015-02-01"),
-    ("2015-04-30", "2015-08-06", "2015-09-10", "2016-01-09", "2016-02-07"),
-    ("2016-04-28", "2016-08-04", "2016-09-08", "2017-01-07", "2017-02-05"),
-    ("2017-04-27", "2017-08-03", "2017-09-07", "2018-01-06", "2018-02-04"),
-    ("2018-04-26", "2018-08-02", "2018-09-06", "2019-01-05", "2019-02-03"),
-    ("2019-04-25", "2019-08-01", "2019-09-05", "2020-02-02", "2020-02-02"),
-    ("2020-04-23", "2020-07-30", "2020-09-10", "2021-01-09", "2021-02-07"),
-    ("2021-04-29", "2021-07-29", "2021-09-09", "2022-01-15", "2022-02-13"),
-    ("2022-04-28", "2022-07-28", "2022-09-08", "2023-01-14", "2023-02-12"),
-    ("2023-04-27", "2023-07-27", "2023-09-07", "2024-01-13", "2024-02-11"),
-    ("2024-04-25", "2024-07-25", "2024-09-05", "2025-01-11", "2025-02-09"),
-    ("2025-04-24", "2025-07-31", "2025-09-04", "2026-01-10", "2026-02-08"),
-    ("2026-04-23", "2026-08-06", "2026-09-10", "2027-01-16", "2027-02-14"),
-    ("2027-04-29", "2027-08-05", "2027-09-09", "2028-01-15", "2028-02-13"),
-]
-# fmt: on
-
-@st.cache_data(show_spinner="Processing NFL schedule data...")
-def _process_nfl_schedule(schedule_data: list[tuple[str, ...]]):
-    """Processes raw NFL schedule data into usable date lists."""
-    draft_dates = [s[0] for s in schedule_data]
-    sb_dates = [s[4] for s in schedule_data]
-    schedule_ranges = [
-        (
-            pd.Timestamp(pre).date(),
-            pd.Timestamp(reg).date(),
-            pd.Timestamp(post).date(),
-            pd.Timestamp(sb).date(),
-        )
-        for _, pre, reg, post, sb in schedule_data
-    ]
-    return draft_dates, sb_dates, schedule_ranges
-
-DRAFT_DATES, SB_DATES, SCHEDULE_RANGES = _process_nfl_schedule(_NFL_SCHEDULE)
 
 # --------------------------------------------------------------------------
 # --- Data Configuration Classes ---
@@ -165,47 +121,6 @@ class ProphetConfig:
 # --------------------------------------------------------------------------
 
 
-def get_detailed_season_flags(
-    dates: pd.Series,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Vectorized calculation of NFL season flags for a series of dates.
-
-    Flags dates as pre-season, regular season, or post-season based on the
-    official NFL schedule. For dates beyond the known schedule, it approximates
-    seasons by month.
-
-    Args:
-        dates: A pandas Series of dates.
-
-    Returns:
-        A tuple of boolean numpy arrays: (is_pre, is_reg, is_post).
-    """
-    date_series = pd.to_datetime(dates)
-    date_objs = date_series.dt.date
-    is_pre = np.zeros(len(dates), dtype=bool)
-    is_reg = np.zeros(len(dates), dtype=bool)
-    is_post = np.zeros(len(dates), dtype=bool)
-
-    # Use known NFL schedule ranges for historical data
-    for pre_start, reg_start, post_start, sb_end in SCHEDULE_RANGES:
-        is_pre |= (date_objs >= pre_start) & (date_objs < reg_start)
-        is_reg |= (date_objs >= reg_start) & (date_objs < post_start)
-        is_post |= (date_objs >= post_start) & (date_objs <= sb_end)
-
-    # For future dates, approximate seasons by month
-    max_scheduled_date = SCHEDULE_RANGES[-1][3]
-    future_mask = date_objs > max_scheduled_date
-    if np.any(future_mask):
-        future_dates = date_series[future_mask]
-        months = future_dates.dt.month
-        is_pre[future_mask] = months == AUGUST
-        is_reg[future_mask] = months.isin([SEPTEMBER, 10, 11, DECEMBER])
-        is_post[future_mask] = months.isin([JANUARY, FEBRUARY])
-
-    return is_pre, is_reg, is_post
-
-
 def add_season_flags(df: pd.DataFrame) -> pd.DataFrame:
     """Adds detailed NFL season flags to a DataFrame with a 'ds' column."""
     df_copy = df.copy()
@@ -218,12 +133,10 @@ def add_season_flags(df: pd.DataFrame) -> pd.DataFrame:
     return df_copy
 
 
-@st.cache_data(show_spinner="Loading and processing NFL trend data...")
+@st.cache_data(max_entries=1, show_spinner="Loading and processing NFL trend data...")
 def load_nfl_trends() -> pd.DataFrame:
-    """Loads NFL daily trends data, parses dates, and adds season flags."""
-    df = pd.read_csv("./data/NFL_daily_trends.csv")
-    df["ds"] = pd.to_datetime(df["ds"])
-    df = add_season_flags(df)
+    """Loads NFL daily trends data and adds season flags."""
+    df = add_season_flags(load_shared_trends())
     df["y"] = df["y"].astype(np.float32)
     return df
 
@@ -455,44 +368,8 @@ class ProphetModelRunner:
 
 
 def apply_custom_css():
-    """Applies custom CSS for the app's dark-themed aesthetic."""
-    st.markdown(
-        """
-<style>
-    .stApp, [data-testid="stAppViewContainer"], .main .block-container {
-        background-color: #0f172a;
-        color: #e2e8f0;
-    }
-    h1, h2, h3 {
-        color: #f8fafc;
-        font-family: 'Inter', sans-serif;
-    }
-    .metric-card {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 0.5rem;
-        padding: 1.5rem;
-        text-align: center;
-        border-bottom: 4px solid #f59e0b;
-    }
-    .metric-value {
-        font-size: 1.8rem;
-        font-weight: bold;
-        color: #fbbf24;
-    }
-    .metric-label {
-        font-size: 0.85rem;
-        color: #94a3b8;
-        text-transform: uppercase;
-    }
-    .stButton>button {
-        width: 100%;
-        border-radius: 20px;
-    }
-</style>
-""",
-        unsafe_allow_html=True,
-    )
+    """Applies the shared dark-themed playground styling."""
+    apply_base_css("amber")
 
 
 def display_metric_card(
@@ -521,55 +398,87 @@ def display_metric_card(
 
 
 class Sidebar:
-    """Manages the rendering of the sidebar UI and captures user configuration."""
+    """Manages the rendering of the sidebar UI and captures user configuration.
+
+    In guided mode only the beginner-relevant settings are shown; everything else
+    keeps the defaults from the config dataclasses.
+    """
 
     def __init__(self, df_raw: pd.DataFrame):
         self.df_raw = df_raw
         self.config = ProphetConfig(periods=365, is_validation=True)
+        self.advanced = False
 
     def render(self) -> ProphetConfig:
         """Renders the sidebar and returns the collected configuration."""
         with st.sidebar:
             st.title("🔮 Prophet Settings")
+            self.advanced = advanced_mode()
             self._render_section_1_mode_horizon()
             self._render_section_2_seasonal_complexity()
             self._render_section_3_season_logic()
             self._render_section_4_holiday_settings()
             self._render_section_5_model_flexibility()
             self._render_section_6_visualization()
-            self._render_section_7_growth_constraints()
+            if self.advanced:
+                self._render_section_7_growth_constraints()
         return self.config
 
     def _render_section_1_mode_horizon(self):
         st.subheader("1. Mode & Horizon")
-        self.config.is_validation = st.toggle("Validation Mode", value=True)
+        self.config.is_validation = st.toggle(
+            "Validation Mode", value=True, help=term("backtest"),
+        )
         if self.config.is_validation:
             self.config.periods = st.slider("Validation Days", 30, 3 * 365, 365)
         else:
-            self.config.periods = st.slider("Forecast Days", 1, 5 * 365, 730)
+            self.config.periods = st.slider(
+                "Forecast Days", 1, 5 * 365, 730, help=term("horizon"),
+            )
 
     def _render_section_2_seasonal_complexity(self):
-        st.subheader("2. Seasonal Complexity")
+        st.subheader("2. Seasonality")
         seasonality = self.config.seasonality
-        seasonality.mode = st.radio("Seasonality Mode", ["additive", "multiplicative"])
-        seasonality.include_yearly = st.checkbox("Yearly", value=True)
-        seasonality.fourier_year = st.slider(
-            "Yearly Fourier Order", 2, 30, DEFAULT_FOURIER_YEAR,
+        if self.advanced:
+            seasonality.mode = st.radio(
+                "Seasonality Mode", ["additive", "multiplicative"],
+            )
+        seasonality.include_yearly = st.checkbox(
+            "Yearly", value=True, help=term("seasonality"),
         )
-        seasonality.include_weekly = st.checkbox("Weekly", value=False)
-        seasonality.fourier_week = st.slider(
-            "Weekly Fourier Order",
-            1,
-            15,
-            DEFAULT_FOURIER_WEEK,
-            disabled=not seasonality.include_weekly,
+        if self.advanced:
+            seasonality.fourier_year = st.slider(
+                "Yearly Fourier Order",
+                2,
+                30,
+                DEFAULT_FOURIER_YEAR,
+                help=term("fourier_order"),
+            )
+        seasonality.include_weekly = st.checkbox(
+            "Weekly", value=False, help="The pattern within each week (game days!).",
         )
+        if self.advanced:
+            seasonality.fourier_week = st.slider(
+                "Weekly Fourier Order",
+                1,
+                15,
+                DEFAULT_FOURIER_WEEK,
+                disabled=not seasonality.include_weekly,
+                help=term("fourier_order"),
+            )
 
     def _render_section_3_season_logic(self):
         st.subheader("3. Season Logic")
         regressor = self.config.regressor
         seasonality = self.config.seasonality
-        regressor.use_reg = st.checkbox("Seasonal Regressor", value=False)
+        regressor.use_reg = st.checkbox(
+            "Seasonal Regressor",
+            value=False,
+            key="prophet_use_reg",
+            help=term("regressor") + " Here: 1 during the NFL season, 0 otherwise.",
+        )
+        if not self.advanced:
+            return
         if regressor.use_reg:
             _, col_reg_widgets = st.columns([0.07, 0.93])
             with col_reg_widgets:
@@ -607,25 +516,38 @@ class Sidebar:
     def _render_section_4_holiday_settings(self):
         st.subheader("4. Holiday Settings")
         holidays = self.config.holidays
-        holidays.add_country_hols = st.checkbox("Enable Bank Holidays", value=False)
-        if holidays.add_country_hols:
-            _, col_country = st.columns([0.07, 0.93])
-            with col_country:
-                holidays.country_name = st.selectbox(
-                    "Country Calendar", ["US", "CA", "GB", "DE", "FR", "JP", "AU"],
-                )
+        if self.advanced:
+            holidays.add_country_hols = st.checkbox(
+                "Enable Bank Holidays", value=False,
+            )
+            if holidays.add_country_hols:
+                _, col_country = st.columns([0.07, 0.93])
+                with col_country:
+                    holidays.country_name = st.selectbox(
+                        "Country Calendar", ["US", "CA", "GB", "DE", "FR", "JP", "AU"],
+                    )
 
         st.markdown("##### Special NFL Events")
-        holidays.include_drft = st.checkbox("Model NFL Draft", value=False)
-        if holidays.include_drft:
+        holidays.include_drft = st.checkbox(
+            "Model NFL Draft",
+            value=False,
+            key="prophet_include_drft",
+            help=term("holiday_effect"),
+        )
+        if holidays.include_drft and self.advanced:
             _, d_col1, d_col2 = st.columns([0.07, 0.465, 0.465])
             with d_col1:
                 holidays.drft_l_win = st.slider("Draft Lower Window", 0, 7, 1)
             with d_col2:
                 holidays.drft_u_win = st.slider("Draft Upper Window", 0, 7, 2)
 
-        holidays.include_sb = st.checkbox("Model Super Bowls", value=False)
-        if holidays.include_sb:
+        holidays.include_sb = st.checkbox(
+            "Model Super Bowls",
+            value=False,
+            key="prophet_include_sb",
+            help=term("holiday_effect"),
+        )
+        if holidays.include_sb and self.advanced:
             _, sb_col1, sb_col2 = st.columns([0.07, 0.465, 0.465])
             with sb_col1:
                 holidays.l_win = st.slider("SB Lower Window", 0, 14, 1)
@@ -635,8 +557,15 @@ class Sidebar:
     def _render_section_5_model_flexibility(self):
         st.subheader("5. Model Flexibility")
         self.config.flex = st.slider(
-            "Trend Flexibility", 0.001, 0.5, DEFAULT_CP_FLEX, format="%.3f",
+            "Trend Flexibility",
+            0.001,
+            0.5,
+            DEFAULT_CP_FLEX,
+            format="%.3f",
+            help=term("changepoint") + " Higher values let the trend bend more often.",
         )
+        if not self.advanced:
+            return
         self.config.r_range = st.slider("Changepoint Range", 0.5, 1.0, DEFAULT_CP_RANGE)
         self.config.s_prior = st.slider(
             "Seasonality Prior", 0.1, 100.0, DEFAULT_SEASON_PRIOR,
@@ -674,6 +603,85 @@ class Sidebar:
             self.config.cap = st.slider(
                 "Interest Cap", float(self.df_raw["y"].max()), 500.0, 200.0,
             )
+
+
+PRESETS = {
+    "1️⃣ Plain Prophet": {
+        "prophet_include_drft": False,
+        "prophet_include_sb": False,
+        "prophet_use_reg": False,
+    },
+    "2️⃣ + NFL events": {
+        "prophet_include_drft": True,
+        "prophet_include_sb": True,
+        "prophet_use_reg": False,
+    },
+    "3️⃣ + Season regressor": {
+        "prophet_include_drft": True,
+        "prophet_include_sb": True,
+        "prophet_use_reg": True,
+    },
+}
+MAX_LOGGED_EXPERIMENTS = 10
+
+
+def describe_config(config: ProphetConfig) -> str:
+    """Short human-readable summary of the settings that matter most."""
+    parts = []
+    seasons = [
+        name
+        for name, on in (
+            ("yearly", config.seasonality.include_yearly),
+            ("weekly", config.seasonality.include_weekly),
+        )
+        if on
+    ]
+    parts.append("season: " + ("+".join(seasons) or "none"))
+    events = [
+        name
+        for name, on in (
+            ("Draft", config.holidays.include_drft),
+            ("Super Bowl", config.holidays.include_sb),
+        )
+        if on
+    ]
+    parts.append("events: " + (", ".join(events) or "none"))
+    parts.append(f"regressor: {'on' if config.regressor.use_reg else 'off'}")
+    parts.append(f"flexibility: {config.flex:.3f}")
+    return " | ".join(parts)
+
+
+def render_experiment_log(config: ProphetConfig, mae: float, rmse: float) -> None:
+    """Remember each validated configuration so students can compare their runs."""
+    log = st.session_state.setdefault("prophet_log", [])
+    entry = {
+        "Settings": describe_config(config),
+        "Days": config.periods,
+        "MAE": mae,
+        "RMSE": rmse,
+    }
+    if not log or log[-1] != entry:
+        log.append(entry)
+        del log[:-MAX_LOGGED_EXPERIMENTS]
+
+    with st.expander(f"📒 Your experiments ({len(log)})", expanded=len(log) > 1):
+        table = pd.DataFrame(log)
+        best = table["MAE"].idxmin()
+        st.dataframe(
+            table.style.format({"MAE": "{:.2f}", "RMSE": "{:.2f}"}).apply(
+                lambda row: [
+                    "font-weight: bold; color: #fbbf24" if row.name == best else ""
+                ]
+                * len(row),
+                axis=1,
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+        st.caption(
+            "Every validated setting is added here (last 10). The best MAE is "
+            "highlighted. Only compare rows with the same number of validation days.",
+        )
 
 
 # --------------------------------------------------------------------------
@@ -944,6 +952,20 @@ def main():
     if "model_lock" not in st.session_state:
         st.session_state.model_lock = threading.Lock()
     st.title("🔮 Prophet NFL Trends Playground")
+    page_intro(
+        "Prophet (by Meta) splits a series into building blocks: a **trend**, "
+        "**yearly and weekly seasonality** and **special events** (holidays). It fits "
+        "each block and adds them up, which makes its forecasts easy to explain.",
+        [
+            "Click the three presets below one after another and compare the MAE "
+            "in *Your experiments*.",
+            "Move **Trend Flexibility** to the far right. Does the forecast start "
+            "chasing every wiggle?",
+            "Scroll down to *Decomposing the NFL Cycle* to see each building block "
+            "on its own.",
+        ],
+    )
+    preset_buttons(PRESETS)
 
     # --- 2. Data Loading ---
     df_raw = load_nfl_trends()
@@ -969,6 +991,8 @@ def main():
 
     # --- 6. Render Main Content ---
     render_metrics(config, forecast, model_runner.reg_impact, mae, rmse)
+    if config.is_validation:
+        render_experiment_log(config, mae, rmse)
     st.markdown("<br>", unsafe_allow_html=True)
     render_forecast_chart(plot_df_display, forecast_display, config)
 
@@ -1403,6 +1427,12 @@ def main():
                     )
             col_idx += 1
 
+
+    takeaway(
+        "Prophet shines when you tell it about the domain. Compare the MAE with and "
+        "without the NFL calendar (events and season regressors): domain knowledge is "
+        "often worth more than tweaking the generic settings.",
+    )
 
     # --- 8. Memory Management ---
     # In a long-running Streamlit app, it's good practice to explicitly

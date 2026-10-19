@@ -2,85 +2,90 @@ import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
-from sklearn.metrics import mean_absolute_error, mean_squared_error
-from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+from pages.utils.ts import (
+    FREQ_MAP,
+    PERIOD_MAP,
+    forecast_metrics,
+    load_nfl_trends,
+    resample_trends,
+)
+from pages.utils.ts_models import (
+    baseline_forecast,
+    ets_forecast,
+    ml_forecast,
+    sarima_forecast,
+)
+from pages.utils.ui import apply_base_css, metric_card, page_intro, takeaway, term
 
 # --- Page Configuration ---
 st.set_page_config(layout="wide", page_title="Time-Series CV Playground")
 
 # Custom CSS for the Playground aesthetic
-st.markdown(
-    """
-<style>
-    .reportview-container {
-        background-color: #0f172a;
-        color: #e2e8f0;
-    }
-    h1, h2, h3 {
-        color: #f8fafc;
-        font-family: 'Inter', sans-serif;
-    }
-    .metric-card {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 0.5rem;
-        padding: 1.5rem;
-        text-align: center;
-        border-bottom: 4px solid #8b5cf6;
-    }
-    .metric-value {
-        font-size: 1.8rem;
-        font-weight: bold;
-        color: #a78bfa;
-    }
-    .metric-label {
-        font-size: 0.85rem;
-        color: #94a3b8;
-    }
-    .stButton>button {
-        width: 100%;
-        border-radius: 20px;
-    }
-    .info-box {
-        background-color: #111827;
-        border: 1px solid #374151;
-        border-radius: 0.5rem;
-        padding: 1rem;
-        font-size: 0.9rem;
-        color: #94a3b8;
-    }
-</style>
-""",
-    unsafe_allow_html=True,
-)
-
-
-# --- Data Loading ---
-@st.cache_data
-def load_nfl_trends():
-    df = pd.read_csv("./data/NFL_daily_trends.csv")
-    df["ds"] = pd.to_datetime(df["ds"])
-    df = df.sort_values("ds").reset_index(drop=True)
-    return df
+apply_base_css("purple")
 
 
 df_raw = load_nfl_trends()
+
+
+# --- Per-Fold Forecast (Cached) ---
+# Cached per fold so that UI-only interactions (e.g. switching the plotted metric)
+# don't refit every model, while the progress bar still reflects new fits.
+# Bounded: each entry is only a short forecast array.
+@st.cache_data(max_entries=1000, show_spinner=False)
+def forecast_fold(
+    y_train, horizon, model_choice, yearly_period, dates_train, dates_test
+):
+    try:
+        if model_choice == "SARIMA (1,0,0)x(0,1,1)":
+            # Same lean order as the Leaderboard: ~1-2 s per weekly fold
+            return sarima_forecast(y_train, horizon, (1, 0, 0), (0, 1, 1, yearly_period))
+        if model_choice == "Holt-Winters":
+            return ets_forecast(y_train, horizon, "add", "add", yearly_period)
+        if model_choice == "Random Forest (ML)":
+            return ml_forecast(
+                "Random Forest",
+                dates_train,
+                y_train,
+                dates_test,
+                lags=(1, 2, yearly_period),
+            )
+        if model_choice == "Seasonal Naive":
+            if len(y_train) < yearly_period:
+                return np.repeat(y_train[-1], horizon)
+            return baseline_forecast(
+                y_train, horizon, "Seasonal Naive", m=yearly_period
+            )
+        if model_choice == "Naive":
+            return baseline_forecast(y_train, horizon, "Naive")
+        return baseline_forecast(y_train, horizon, "Mean")
+
+    except Exception:
+        # Fallback to naive if optimization fails
+        return np.repeat(y_train[-1], horizon)
+
+
+# Rough per-fold fit times (weekly data), measured locally
+SLOW_MODEL_SECONDS = {"SARIMA (1,0,0)x(0,1,1)": 1.3, "Random Forest (ML)": 0.3}
+
 
 # --- Sidebar Configuration ---
 with st.sidebar:
     st.title("⏱️ CV Configuration")
 
     st.subheader("1. Data Resolution")
-    resample_freq = st.selectbox("Resolution", ["Daily", "Weekly", "Monthly"], index=1)
-    freq_map = {"Daily": "D", "Weekly": "W", "Monthly": "ME"}
-    period_map = {"Daily": 365, "Weekly": 52, "Monthly": 12}
-
-    current_freq = freq_map[resample_freq]
-    yearly_period = period_map[resample_freq]
+    resample_freq = st.selectbox(
+        "Resolution",
+        ["Daily", "Weekly", "Monthly"],
+        index=1,
+        help=term("resolution"),
+    )
+    current_freq = FREQ_MAP[resample_freq]
+    yearly_period = PERIOD_MAP[resample_freq]
 
     # Pre-calculate data size for stability checks
-    df_temp = df_raw.set_index("ds").resample(current_freq).mean().reset_index()
-    n_available = len(df_temp)
+    df_resampled = resample_trends(df_raw, resample_freq)
+    n_available = len(df_resampled)
 
     st.markdown("---")
     st.subheader("2. Window Strategy")
@@ -112,29 +117,48 @@ with st.sidebar:
         help="How many steps ahead to predict in each fold.",
     )
 
-    step_input = st.number_input(
-        "Step Size (Stride)",
-        value=0,
-        min_value=0,
-        help="If 0, we jump forward by the horizon length. Larger values skip more data.",
-    )
-    step_size = step_input if step_input > 0 else horizon
-
     st.markdown("---")
     st.subheader("3. Model for Simulation")
-    model_choice = st.selectbox(
-        "Test Model",
-        ["Naive", "Seasonal Naive", "Global Mean", "SARIMA (1,1,1)x(1,1,1)"],
-        index=1,
-    )
+    model_options = ["Naive", "Seasonal Naive", "Global Mean"]
+    # Seasonal models with a 365-day season are far too slow to refit per fold.
+    if resample_freq != "Daily":
+        model_options += [
+            "Holt-Winters",
+            "Random Forest (ML)",
+            "SARIMA (1,0,0)x(0,1,1)",
+        ]
+    model_choice = st.selectbox("Test Model", model_options, index=1)
+    if resample_freq == "Daily":
+        st.caption(
+            "Holt-Winters, Random Forest and SARIMA are available at Weekly or "
+            "Monthly resolution.",
+        )
     if "SARIMA" in model_choice:
-        st.info(f"Using SARIMA: $(1, 1, 1) \\times (1, 1, 1)_{{{yearly_period}}}$")
+        st.info(f"Using SARIMA: $(1, 0, 0) \\times (0, 1, 1)_{{{yearly_period}}}$")
         st.caption(
             "Fitting statistical models over many folds is slow. Please be patient.",
         )
 
+    # Slow models refit once per fold: by default, start one fold per season
+    # (~12 weekly folds, ~15 s) instead of one per horizon (~48 folds, ~60 s).
+    slow_model = model_choice in SLOW_MODEL_SECONDS
+    auto_stride = max(horizon, yearly_period) if slow_model else horizon
+    step_input = st.number_input(
+        "Step Size (Stride)",
+        value=0,
+        min_value=0,
+        help="How far the cut-off date moves between folds. 0 = automatic: the "
+        "horizon length, or one full season for slow models. Smaller values mean "
+        "more folds and a smoother error plot, but take longer.",
+    )
+    step_size = step_input if step_input > 0 else auto_stride
+    if step_input == 0 and slow_model:
+        st.caption(
+            f"Automatic stride: {step_size} steps (one fold per season) to keep "
+            f"{model_choice} fast. Set a smaller step size for more folds.",
+        )
+
 # --- Data Processing ---
-df_resampled = df_raw.set_index("ds").resample(current_freq).mean().reset_index()
 n_total = len(df_resampled)
 
 # --- Final Stability Check ---
@@ -145,7 +169,7 @@ if train_size + horizon > n_total:
     st.stop()
 
 # --- Cross-Validation Logic ---
-folds = []
+fold_preds = []
 metrics = []
 fold_viz_data = []
 
@@ -154,9 +178,11 @@ start_idx = train_size
 iteration_range = list(range(start_idx, n_total - horizon + 1, step_size))
 num_folds = len(iteration_range)
 
-if num_folds > 50 and "SARIMA" in model_choice:
+if model_choice in SLOW_MODEL_SECONDS and num_folds > 20:
     st.warning(
-        f"⚠️ High Computation Load: You have requested {num_folds} folds using a SARIMA model. Consider increasing the 'Step Size' if it takes too long.",
+        f"⏳ {num_folds} folds with {model_choice} take about "
+        f"{num_folds * SLOW_MODEL_SECONDS[model_choice]:.0f} s the first time "
+        "(results are cached afterwards). Increase the 'Step Size' for fewer folds.",
     )
 
 # Setup progress bar
@@ -181,51 +207,29 @@ for fold_idx, current_end in enumerate(iteration_range):
     y_test = df_resampled["y"].values[test_start:test_end]
 
     # 3. Model Logic
-    try:
-        if model_choice == "SARIMA (1,1,1)x(1,1,1)":
-            model = SARIMAX(
-                y_train,
-                order=(1, 1, 1),
-                seasonal_order=(1, 1, 1, yearly_period),
-                enforce_stationarity=False,
-                enforce_invertibility=False,
-            )
-            res = model.fit(disp=False)
-            y_pred = res.get_forecast(steps=horizon).predicted_mean
-
-        elif model_choice == "Seasonal Naive":
-            m = yearly_period
-            if len(y_train) < m:
-                y_pred = np.repeat(y_train[-1], horizon)
-            else:
-                source_pattern = y_train[-m:]
-                reps = int(np.ceil(horizon / m))
-                y_pred = np.tile(source_pattern, reps)[:horizon]
-
-        elif model_choice == "Naive":
-            y_pred = np.repeat(y_train[-1], horizon)
-
-        else:  # Global Mean
-            y_pred = np.repeat(np.mean(y_train), horizon)
-
-    except Exception:
-        # Fallback to naive if optimization fails
-        y_pred = np.repeat(y_train[-1], horizon)
+    dates = df_resampled["ds"].to_numpy()
+    y_pred = forecast_fold(
+        y_train,
+        horizon,
+        model_choice,
+        yearly_period,
+        dates[train_start:train_end],
+        dates[test_start:test_end],
+    )
+    fold_preds.append(
+        {
+            "train": (dates[train_start], dates[train_end - 1]),
+            "test_dates": dates[test_start:test_end],
+            "pred": np.asarray(y_pred),
+        },
+    )
 
     # 4. Calculate Metrics
-    mae = mean_absolute_error(y_test, y_pred)
-    rmse = np.sqrt(mean_squared_error(y_test, y_pred))
-    # Avoid division by zero for MAPE
-    y_test_safe = np.where(y_test == 0, 1e-5, y_test)
-    mape = np.mean(np.abs((y_test - y_pred) / y_test_safe)) * 100
-
     metrics.append(
         {
             "Fold": fold_idx + 1,
-            "MAE": mae,
-            "RMSE": rmse,
-            "MAPE": mape,
-            "Mid_Date": df_resampled["ds"].iloc[test_start],
+            **forecast_metrics(y_test, y_pred),
+            "Test_Start": df_resampled["ds"].iloc[test_start],
         },
     )
 
@@ -262,6 +266,19 @@ viz_df = pd.DataFrame(fold_viz_data)
 
 # --- Main UI ---
 st.title("⏱️ Time-Series Cross-Validation")
+page_intro(
+    "A single backtest can be lucky or unlucky. Cross-validation repeats the backtest "
+    "at many cut-off dates (*folds*) and averages the errors, so you can see how "
+    "reliable a model really is.",
+    [
+        "Look at the timeline chart: each row is one fold. The model trains on the "
+        "first part and is tested on the part right after it.",
+        "Switch between **Expanding** and **Fixed/Sliding** window and watch how the "
+        "training part changes.",
+        "Compare **Naive** and **Seasonal Naive**: which has the lower average MAE, "
+        "and whose errors are more stable across folds?",
+    ],
+)
 st.markdown(
     f"### Evaluating **{model_choice.split(' ')[0]}** performance across **{len(metrics_df)} folds**",
 )
@@ -269,22 +286,57 @@ st.markdown(
 # Top Level Stats
 m1, m2, m3 = st.columns(3)
 with m1:
-    st.markdown(
-        f'<div class="metric-card"><div class="metric-label">Avg. MAE</div><div class="metric-value">{metrics_df["MAE"].mean():.2f}</div></div>',
-        unsafe_allow_html=True,
-    )
+    metric_card("Avg. MAE", f"{metrics_df['MAE'].mean():.2f}")
 with m2:
-    st.markdown(
-        f'<div class="metric-card"><div class="metric-label">Avg. RMSE</div><div class="metric-value">{metrics_df["RMSE"].mean():.2f}</div></div>',
-        unsafe_allow_html=True,
-    )
+    metric_card("Avg. RMSE", f"{metrics_df['RMSE'].mean():.2f}")
 with m3:
-    st.markdown(
-        f'<div class="metric-card"><div class="metric-label">Avg. MAPE</div><div class="metric-value">{metrics_df["MAPE"].mean():.1f}%</div></div>',
-        unsafe_allow_html=True,
-    )
+    metric_card("Avg. MAPE", f"{metrics_df['MAPE'].mean():.1f}%")
 
 st.markdown("<br>", unsafe_allow_html=True)
+
+# 0. One fold at a time
+st.subheader("🔍 Step through the folds")
+fold_no = st.slider(
+    "Fold",
+    1,
+    len(fold_preds),
+    1,
+    help="Each fold trains on the shaded period and forecasts the period right after it.",
+)
+fold = fold_preds[fold_no - 1]
+train_start_ts, train_end_ts = (pd.Timestamp(d) for d in fold["train"])
+test_end_ts = pd.Timestamp(fold["test_dates"][-1])
+# Show at most ~4 years before the test period so the forecast stays readable
+first_shown = max(train_start_ts, train_end_ts - pd.DateOffset(years=4))
+context = df_resampled[
+    (df_resampled["ds"] >= first_shown)
+    & (df_resampled["ds"] <= test_end_ts + pd.DateOffset(months=3))
+]
+train_band = (
+    alt.Chart(pd.DataFrame({"start": [first_shown], "end": [train_end_ts]}))
+    .mark_rect(color="#8b5cf6", opacity=0.15)
+    .encode(x="start:T", x2="end:T")
+)
+actual_line = (
+    alt.Chart(context)
+    .mark_line(color="#94a3b8")
+    .encode(x=alt.X("ds:T", title="Date"), y=alt.Y("y:Q", title="Interest Score"))
+)
+pred_line = (
+    alt.Chart(pd.DataFrame({"ds": fold["test_dates"], "y": fold["pred"]}))
+    .mark_line(color="#f87171", strokeDash=[5, 5], strokeWidth=2.5)
+    .encode(x="ds:T", y="y:Q")
+)
+st.altair_chart(
+    (train_band + actual_line + pred_line).properties(height=260).interactive(),
+    width="stretch",
+)
+fold_mae = metrics_df.loc[fold_no - 1, "MAE"]
+st.caption(
+    f"Fold {fold_no}: trained on the shaded period, forecast in red dashes. "
+    f"MAE in this fold: **{fold_mae:.2f}**. Move the slider and watch the error "
+    "change from fold to fold.",
+)
 
 # 1. Visualizing the Folds
 st.subheader("📅 Cross-Validation Strategy & Data Coverage")
@@ -336,16 +388,18 @@ st.subheader("📈 Error Metrics across Folds")
 st.write("Does the model perform worse during certain years or seasons?")
 
 metric_to_plot = st.radio(
-    "Select Metric to View", ["MAE", "RMSE", "MAPE"], horizontal=True,
+    "Select Metric to View",
+    ["MAE", "RMSE", "MAPE"],
+    horizontal=True,
 )
 
 error_chart = (
     alt.Chart(metrics_df)
     .mark_line(point=True, color="#8b5cf6")
     .encode(
-        x=alt.X("Mid_Date:T", title="Test Window Period"),
+        x=alt.X("Test_Start:T", title="Test Window Start"),
         y=alt.Y(f"{metric_to_plot}:Q", title=metric_to_plot),
-        tooltip=["Fold", "Mid_Date", "MAE", "RMSE", "MAPE"],
+        tooltip=["Fold", "Test_Start", "MAE", "RMSE", "MAPE"],
     )
     .properties(height=300)
     .interactive()
@@ -401,6 +455,12 @@ with st.expander("📚 Deep Dive: Time-Series Cross-Validation Concepts", expand
         st.info(
             "Controls how many simulations we run. A small step size (e.g., 1 week) provides a very smooth error plot but takes longer to compute, especially with SARIMA.",
         )
+
+takeaway(
+    "Time-series data must never be shuffled: a model may only learn from the past "
+    "to predict the future. Judge a model by its average error across many folds, "
+    "not by one lucky split.",
+)
 
 st.markdown("---")
 st.caption(

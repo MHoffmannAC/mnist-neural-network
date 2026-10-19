@@ -2,65 +2,29 @@ import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
-from sklearn.metrics import mean_absolute_error, mean_squared_error
+
+from pages.utils.ts import (
+    FREQ_MAP,
+    PERIOD_MAP,
+    forecast_metrics,
+    load_nfl_trends,
+    resample_trends,
+)
+from pages.utils.ts_models import BASELINE_MODELS, baseline_forecast
+from pages.utils.ui import (
+    advanced_mode,
+    apply_base_css,
+    metric_card,
+    page_intro,
+    takeaway,
+    term,
+)
 
 # --- Page Configuration ---
 st.set_page_config(layout="wide", page_title="Baseline NFL Playground")
 
 # Custom CSS for the Playground aesthetic
-st.markdown(
-    """
-<style>
-    .reportview-container {
-        background-color: #0f172a;
-        color: #e2e8f0;
-    }
-    h1, h2, h3 {
-        color: #f8fafc;
-        font-family: 'Inter', sans-serif;
-    }
-    .metric-card {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 0.5rem;
-        padding: 1.5rem;
-        text-align: center;
-        border-bottom: 4px solid #10b981;
-    }
-    .metric-value {
-        font-size: 1.8rem;
-        font-weight: bold;
-        color: #34d399;
-    }
-    .metric-label {
-        font-size: 0.85rem;
-        color: #94a3b8;
-    }
-    .stButton>button {
-        width: 100%;
-        border-radius: 20px;
-    }
-    .explanation-box {
-        background-color: #111827;
-        border: 1px solid #374151;
-        border-radius: 0.5rem;
-        padding: 1rem;
-        font-size: 0.9rem;
-        color: #94a3b8;
-    }
-</style>
-""",
-    unsafe_allow_html=True,
-)
-
-
-# --- Data Loading ---
-@st.cache_data
-def load_nfl_trends():
-    df = pd.read_csv("./data/NFL_daily_trends.csv")
-    df["ds"] = pd.to_datetime(df["ds"])
-    df = df.sort_values("ds").reset_index(drop=True)
-    return df
+apply_base_css("green")
 
 
 # --- Load Data ---
@@ -69,19 +33,9 @@ df_raw = load_nfl_trends()
 # --- Sidebar ---
 with st.sidebar:
     st.title("📉 Baseline Configuration")
+    advanced = advanced_mode()
 
-    model_type = st.radio(
-        "Select Baseline Model",
-        [
-            "Naive",
-            "Seasonal Naive",
-            "Mean",
-            "Recent Mean",
-            "Trend Naive (Drift)",
-            "Trend Seasonal",
-        ],
-        index=1,
-    )
+    model_type = st.radio("Select Baseline Model", BASELINE_MODELS, index=1)
 
     st.markdown("---")
     st.subheader("1. Data Resampling")
@@ -89,13 +43,11 @@ with st.sidebar:
         "Time Resolution",
         ["Daily", "Weekly", "Monthly"],
         index=1,
+        help=term("resolution"),
     )
 
-    freq_map = {"Daily": "D", "Weekly": "W", "Monthly": "ME"}
-    period_map = {"Daily": 365, "Weekly": 52, "Monthly": 12}
-
-    current_freq = freq_map[resample_freq]
-    yearly_period = period_map[resample_freq]
+    current_freq = FREQ_MAP[resample_freq]
+    yearly_period = PERIOD_MAP[resample_freq]
 
     st.markdown("---")
     st.subheader("2. Mode & Horizon")
@@ -127,7 +79,12 @@ with st.sidebar:
     recent_k = 10
     trend_type = "Additive"
 
-    if model_type == "Seasonal Naive" or model_type == "Trend Seasonal":
+    if not advanced and model_type in ("Seasonal Naive", "Trend Seasonal"):
+        st.caption(
+            f"Seasonal period: one year ({yearly_period} steps). "
+            "Turn on Advanced mode to change it.",
+        )
+    elif model_type in ("Seasonal Naive", "Trend Seasonal"):
         seasonal_m = st.number_input(
             "Seasonal Period (m)",
             value=yearly_period,
@@ -159,64 +116,22 @@ with st.sidebar:
     )
 
 # --- Processing Resampled Data ---
-df_processed = df_raw.set_index("ds").resample(current_freq).mean().reset_index()
+df_processed = resample_trends(df_raw, resample_freq)
 
 
 # --- Model Execution ---
 def run_baseline_engine(data, m_type, steps, is_validation, m_val, k_val, t_type):
-    if is_validation:
-        train_series = data["y"].values[:-steps]
-        test_series = data["y"].values[-steps:]
-    else:
-        train_series = data["y"].values
-        test_series = None
-
-    last_val = train_series[-1]
-    first_val = train_series[0]
-    n_train = len(train_series)
-    h_vals = np.arange(1, steps + 1)
-
-    if m_type == "Naive":
-        forecast = np.repeat(last_val, steps)
-
-    elif m_type == "Seasonal Naive":
-        m = int(m_val)
-        source_pattern = train_series[-m:]
-        reps = int(np.ceil(steps / m))
-        forecast = np.tile(source_pattern, reps)[:steps]
-
-    elif m_type == "Mean":
-        global_mean = np.mean(train_series)
-        forecast = np.repeat(global_mean, steps)
-
-    elif m_type == "Recent Mean":
-        k = int(k_val)
-        local_mean = np.mean(train_series[-k:])
-        forecast = np.repeat(local_mean, steps)
-
-    elif m_type == "Trend Naive (Drift)":
-        # Calculate slope between first and last point
-        drift = (last_val - first_val) / (n_train - 1)
-        forecast = last_val + (h_vals * drift)
-
-    elif m_type == "Trend Seasonal":
-        m = int(m_val)
-        source_pattern = train_series[-m:]
-        reps = int(np.ceil(steps / m))
-        base_seasonal = np.tile(source_pattern, reps)[:steps]
-
-        if t_type == "Additive":
-            # Additive: Apply the linear drift to the seasonal pattern
-            drift = (last_val - first_val) / (n_train - 1)
-            forecast = base_seasonal + (h_vals * drift)
-        else:
-            # Multiplicative: Scale by compound growth factor
-            # We use a small epsilon to avoid division by zero
-            safe_first = max(0.1, first_val)
-            safe_last = max(0.1, last_val)
-            growth_rate = (safe_last / safe_first) ** (1 / (n_train - 1))
-            forecast = base_seasonal * (growth_rate**h_vals)
-
+    values = data["y"].to_numpy()
+    train_series = values[:-steps] if is_validation else values
+    test_series = values[-steps:] if is_validation else None
+    forecast = baseline_forecast(
+        train_series,
+        steps,
+        m_type,
+        m=int(m_val),
+        k=int(k_val),
+        trend_type=t_type,
+    )
     return forecast, test_series
 
 
@@ -271,45 +186,68 @@ elif view_mode == "Last 12 Months":
 
 # --- Main UI ---
 st.title(f"📊 {model_type} Baseline")
+page_intro(
+    "A baseline is the simplest forecast you can make, like *next week looks like "
+    "this week*. It needs no training and sets the bar that every real model has to "
+    "beat. The data is the daily Google search interest in **NFL** since 2009.",
+    [
+        "Pick **Naive**: the forecast is a flat line, because it just repeats the "
+        "last value it has seen.",
+        "Switch to **Seasonal Naive**: it copies the last full year, so the forecast "
+        "already follows the NFL calendar.",
+        "Keep *Validation Mode* on and compare the **MAE** of different baselines. "
+        "Lower MAE means smaller errors on average.",
+    ],
+)
 st.markdown(f"### Establishing a performance floor at **{resample_freq}** resolution")
 
 # Metrics
 m1, m2, m3 = st.columns(3)
 
 if validation_mode:
-    mae = mean_absolute_error(actual_vals, forecast_vals)
-    rmse = np.sqrt(mean_squared_error(actual_vals, forecast_vals))
+    scores = forecast_metrics(actual_vals, forecast_vals)
+    mae, rmse = scores["MAE"], scores["RMSE"]
     with m1:
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Mean Absolute Error (MAE)</div><div class="metric-value">{mae:.2f}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Mean Absolute Error (MAE)", f"{mae:.2f}")
     with m2:
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Root Mean Sq. Error (RMSE)</div><div class="metric-value">{rmse:.2f}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Root Mean Sq. Error (RMSE)", f"{rmse:.2f}")
     with m3:
-        st.markdown(
-            '<div class="metric-card"><div class="metric-label">Validation Period</div><div class="metric-value">Last Year</div></div>',
-            unsafe_allow_html=True,
+        metric_card("Validation Period", "Last Year")
+
+    # Same split for every baseline, so students can see which one sets the bar
+    with st.expander("🏁 How do all baselines compare on this split?", expanded=True):
+        rows = []
+        for name in BASELINE_MODELS:
+            preds, _ = run_baseline_engine(
+                df_processed, name, periods, True, seasonal_m, recent_k, trend_type,
+            )
+            rows.append({"Baseline": name, **forecast_metrics(actual_vals, preds)})
+        comparison = pd.DataFrame(rows).sort_values("MAE").reset_index(drop=True)
+        comparison.index += 1
+        st.dataframe(
+            comparison.style.format({"MAE": "{:.2f}", "RMSE": "{:.2f}", "MAPE": "{:.1f}%"})
+            .apply(
+                lambda row: [
+                    "font-weight: bold; color: #34d399"
+                    if row["Baseline"] == model_type
+                    else ""
+                ]
+                * len(row),
+                axis=1,
+            ),
+            width="stretch",
+        )
+        st.caption(
+            f"Your selection (**{model_type}**) is highlighted. The best baseline's "
+            "MAE is the bar every real model has to beat.",
         )
 else:
     with m1:
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Forecast Horizon</div><div class="metric-value">{periods} {current_freq}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Forecast Horizon", f"{periods} {current_freq}")
     with m2:
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Avg Predicted Value</div><div class="metric-value">{np.mean(forecast_vals):.1f}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Avg Predicted Value", f"{np.mean(forecast_vals):.1f}")
     with m3:
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Model Logic</div><div class="metric-value">{model_type}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Model Logic", f"{model_type}")
 
 st.markdown("<br>", unsafe_allow_html=True)
 
@@ -370,6 +308,12 @@ st.altair_chart(
 )
 
 # --- Details Section ---
+DRIFT_NOTE = (
+    "⚠️ The slope only uses the very first and the very last observation. One "
+    "unusual value at either end tilts the whole forecast, so drift is a rough guide, "
+    "not a trend estimate."
+)
+
 st.markdown("---")
 c1, c2 = st.columns(2)
 
@@ -391,6 +335,7 @@ with c1:
             "Allows the naive forecast to increase or decrease over time based on the average historical change (Drift):",
         )
         st.write(r"$$\hat{y}_{t+h} = y_t + h \left( \frac{y_t - y_1}{t-1} \right)$$")
+        st.caption(DRIFT_NOTE)
     elif model_type == "Trend Seasonal":
         if trend_type == "Additive":
             st.write(
@@ -399,6 +344,7 @@ with c1:
             st.write(
                 r"$$\hat{y}_{t+h} = y_{t+h-m} + h \left( \frac{y_t - y_1}{t-1} \right)$$",
             )
+            st.caption(DRIFT_NOTE)
         else:
             st.write(
                 f"Scales the seasonal pattern ($m={seasonal_m}$) by a multiplicative growth factor ($r$):",
@@ -421,11 +367,22 @@ with c2:
     <br><br>
     NFL interest has grown significantly since 2009. A standard Naive model will always under-predict because it ignores the multi-year growth trend. 
     <br><br>
-    If your SARIMA model cannot outperform the <b>Trend Seasonal</b> baseline, the model is likely failing to capture the underlying growth correctly.
+    If a more complex model cannot beat the best baseline, it is not capturing anything the baseline doesn't already know.
     </div>
     """,
         unsafe_allow_html=True,
     )
+    st.page_link(
+        "pages/ts-leaderboard.py",
+        label="See how every model compares on the Leaderboard",
+        icon=":material/leaderboard:",
+    )
+
+takeaway(
+    "On strongly seasonal data like NFL interest, **Seasonal Naive** is surprisingly "
+    "hard to beat. Remember its MAE: every model on the following pages has to do "
+    "better than that to be worth the extra complexity.",
+)
 
 st.markdown("---")
 st.caption(

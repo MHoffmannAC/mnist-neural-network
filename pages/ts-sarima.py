@@ -2,48 +2,36 @@ import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
-from sklearn.metrics import mean_absolute_error, mean_squared_error
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.seasonal import seasonal_decompose
-from statsmodels.tsa.statespace.sarimax import SARIMAX
+from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tsa.stattools import acf, adfuller, pacf
+
+from pages.utils.ts import (
+    FREQ_MAP,
+    PERIOD_MAP,
+    forecast_metrics,
+    load_nfl_trends,
+    resample_trends,
+)
+from pages.utils.ts_models import fit_sarima
+from pages.utils.ui import (
+    advanced_mode,
+    apply_base_css,
+    metric_card,
+    page_intro,
+    takeaway,
+    term,
+)
 
 # --- Page Configuration ---
 st.set_page_config(layout="wide", page_title="Classical NFL Playground")
 
 # Custom CSS for the Playground aesthetic
+apply_base_css("blue")
 st.markdown(
     """
 <style>
-    .reportview-container {
-        background-color: #0f172a;
-        color: #e2e8f0;
-    }
-    h1, h2, h3 {
-        color: #f8fafc;
-        font-family: 'Inter', sans-serif;
-    }
-    .metric-card {
-        background-color: #1e293b;
-        border: 1px solid #334155;
-        border-radius: 0.5rem;
-        padding: 1.5rem;
-        text-align: center;
-        border-bottom: 4px solid #3b82f6;
-    }
-    .metric-value {
-        font-size: 1.8rem;
-        font-weight: bold;
-        color: #60a5fa;
-    }
-    .metric-label {
-        font-size: 0.85rem;
-        color: #94a3b8;
-    }
-    .stButton>button {
-        width: 100%;
-        border-radius: 20px;
-    }
     .summary-box {
         background-color: #111827;
         border: 1px solid #374151;
@@ -59,14 +47,10 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-
-# --- Data Loading ---
-@st.cache_data
-def load_nfl_trends():
-    df = pd.read_csv("./data/NFL_daily_trends.csv")
-    df["ds"] = pd.to_datetime(df["ds"])
-    df = df.sort_values("ds").reset_index(drop=True)
-    return df
+# Seasonal SARIMA on daily data with long periods (e.g. s=365) takes minutes and
+# can exhaust memory on Streamlit Cloud.
+MAX_DAILY_SEASONAL_PERIOD = 31
+RESIDUAL_LAGS = 10
 
 
 # --- Load Data ---
@@ -75,6 +59,7 @@ df_raw = load_nfl_trends()
 # --- Sidebar ---
 with st.sidebar:
     st.title("📈 Model Configuration")
+    advanced = advanced_mode()
 
     model_type = st.radio(
         "Select Model Architecture",
@@ -87,15 +72,12 @@ with st.sidebar:
     resample_freq = st.selectbox(
         "Time Resolution",
         ["Daily", "Weekly", "Monthly", "Yearly"],
-        index=0,
+        index=1,
         help="Aggregates data. ARIMA often performs better on Weekly or Monthly totals by smoothing daily spikes.",
     )
 
-    freq_map = {"Daily": "D", "Weekly": "W", "Monthly": "ME", "Yearly": "YE"}
-    period_map = {"Daily": 365, "Weekly": 52, "Monthly": 12, "Yearly": 1}
-
-    current_freq = freq_map[resample_freq]
-    yearly_period = period_map[resample_freq]
+    current_freq = FREQ_MAP[resample_freq]
+    yearly_period = PERIOD_MAP[resample_freq]
 
     st.markdown("---")
     st.subheader("2. Mode & Horizon")
@@ -133,8 +115,9 @@ with st.sidebar:
     st.markdown("---")
     st.subheader("3. Model Parameters")
 
-    # Lag Order p scale: up to 2 years (730 for daily, 104 for weekly, etc.)
-    p = st.slider("p (Lag Order)", 0, yearly_period * 2, 0)
+    # Guided mode keeps the orders small; Advanced allows up to two years of lags
+    max_order = yearly_period * 2 if advanced else 5
+    p = st.slider("p (Lag Order)", 0, max_order, 0, help=term("p"))
 
     # Differencing is now available for AR as well to handle non-stationarity
     d = st.slider(
@@ -147,30 +130,46 @@ with st.sidebar:
 
     q = 0
     if model_type in ["ARIMA (Integrated)", "SARIMA (Seasonal)"]:
-        q = st.slider("q (Moving Average Order)", 0, yearly_period * 2, 0)
+        q = st.slider("q (Moving Average Order)", 0, max_order, 0, help=term("q"))
 
     P, D, Q, s = 0, 0, 0, 0
     if model_type == "SARIMA (Seasonal)":
         st.markdown("**Seasonal Component**")
-        P = st.slider("P (Seasonal AR)", 0, 5, 0)
-        D = st.slider("D (Seasonal Diff)", 0, 3, 0)
-        Q = st.slider("Q (Seasonal MA)", 0, 5, 0)
+        P = st.slider("P (Seasonal AR)", 0, 5 if advanced else 2, 0, help=term("P"))
+        D = st.slider("D (Seasonal Diff)", 0, 3 if advanced else 1, 0, help=term("D"))
+        Q = st.slider("Q (Seasonal MA)", 0, 5 if advanced else 2, 0, help=term("Q"))
 
         # Smart suggestions for 's' based on frequency
         s_default = 7 if current_freq == "D" else yearly_period
-        s = st.number_input("s (Seasonal Period)", value=s_default, min_value=1)
+        if advanced:
+            s = st.number_input(
+                "s (Seasonal Period)",
+                value=s_default,
+                min_value=1,
+                help=term("seasonal_period"),
+            )
+        else:
+            s = s_default
+            st.caption(f"Seasonal period s = {s} (one {'week' if s == 7 else 'year'}).")
 
         if s > 1 and P > 0 and p >= s:
             st.warning(f"⚠️ **Lag Conflict:** Reduce p below {s} or set P to 0.")
 
+        if current_freq == "D" and s > MAX_DAILY_SEASONAL_PERIOD:
+            st.warning(
+                f"⚠️ **Too slow:** s={s} on daily data is not feasible. "
+                "Switch to Weekly resolution (s=52) to model yearly seasonality.",
+            )
+
     st.markdown("---")
     st.subheader("4. Diagnostics")
-    diag_decomp = st.checkbox("Decomposition", value=False)
+    st.caption("Work through the steps in order before tuning p, d and q.")
+    diag_decomp = st.checkbox("Step 1: Decomposition", value=False)
 
     # Selection for Decomposition Mode and Period
     decomp_mode = "additive"
     decomp_period = yearly_period
-    if diag_decomp:
+    if diag_decomp and advanced:
         decomp_mode = st.radio(
             "Decomp Mode",
             ["additive", "multiplicative"],
@@ -185,13 +184,24 @@ with st.sidebar:
             help="Number of observations per cycle for decomposition (e.g., 7 for daily weekly cycles, 365 for yearly).",
         )
 
-    diag_corr = st.checkbox("Correlation (ACF/PACF)", value=False)
-    diag_adf = st.checkbox("ADF (Stationarity Test)", value=False)
+    diag_adf = st.checkbox(
+        "Step 2: ADF (Stationarity Test)",
+        value=False,
+        help=term("stationarity"),
+    )
+    diag_corr = st.checkbox(
+        "Step 3: Correlation (ACF/PACF)",
+        value=False,
+        help=f"{term('acf')} {term('pacf')}",
+    )
 
     # Shared differencing order for diagnostics
     diag_diff_order = 0
     adf_max_lags = None
-    if diag_corr or diag_adf:
+    if (diag_corr or diag_adf) and not advanced:
+        diag_diff_order = d
+        st.caption(f"Diagnostics use your differencing d = {d}.")
+    elif diag_corr or diag_adf:
         diag_diff_order = st.slider(
             "Diagnostic Differencing Order",
             0,
@@ -228,11 +238,12 @@ with st.sidebar:
     )
 
 # --- Processing Resampled Data ---
-df_processed = df_raw.set_index("ds").resample(current_freq).mean().reset_index()
+df_processed = resample_trends(df_raw, resample_freq)
 
 
 # --- Model Execution ---
-@st.cache_resource
+# Bounded so that every slider combination tried by every student doesn't pile up.
+@st.cache_data(max_entries=32, show_spinner=False)
 def run_timeseries_engine(data, m_type, p, d, q, P, D, Q, s, steps, is_validation):
     if is_validation:
         train_series = data["y"].values[:-steps]
@@ -252,59 +263,77 @@ def run_timeseries_engine(data, m_type, p, d, q, P, D, Q, s, steps, is_validatio
                     end=len(train_series) + steps - 1,
                 )
                 aic, summary = res.aic, str(res.summary())
+                resid = np.asarray(res.resid)
             else:
                 # Differenced AR (ARI model) handled via SARIMAX for automatic integration back to original scale
-                model = SARIMAX(
-                    train_series,
-                    order=(p, d, 0),
-                    seasonal_order=(0, 0, 0, 0),
-                )
-                res = model.fit(disp=False)
+                res = fit_sarima(train_series, (p, d, 0), enforce=True)
                 forecast = res.get_forecast(steps=steps).predicted_mean
                 aic, summary = res.aic, str(res.summary())
+                resid = np.asarray(res.resid)
 
         elif m_type == "ARIMA (Integrated)":
-            model = SARIMAX(train_series, order=(p, d, q), seasonal_order=(0, 0, 0, 0))
-            res = model.fit(disp=False)
+            res = fit_sarima(train_series, (p, d, q), enforce=True)
             forecast = res.get_forecast(steps=steps).predicted_mean
             aic, summary = res.aic, str(res.summary())
+            resid = np.asarray(res.resid)
 
         elif m_type == "SARIMA (Seasonal)":
             if s > 1 and P > 0 and p >= s:
-                return None, None, f"Invalid Model: p={p} >= s={s} with P={P}.", None
+                return (
+                    None,
+                    None,
+                    f"Invalid Model: p={p} >= s={s} with P={P}.",
+                    None,
+                    None,
+                )
             if s > len(train_series) / 2:
                 return (
                     None,
                     None,
                     f"Seasonal period {s} too large for training size.",
                     None,
+                    None,
                 )
 
-            model = SARIMAX(train_series, order=(p, d, q), seasonal_order=(P, D, Q, s))
-            res = model.fit(disp=False)
+            res = fit_sarima(train_series, (p, d, q), (P, D, Q, s), enforce=True)
             forecast = res.get_forecast(steps=steps).predicted_mean
             aic, summary = res.aic, str(res.summary())
+            resid = np.asarray(res.resid)
 
     except Exception as e:
-        return None, None, None, f"System Error: {e!s}"
+        return None, None, f"System Error: {e!s}", None, None
 
-    return forecast, aic, summary, test_series
+    return forecast, aic, summary, test_series, resid
 
 
 # Run engine
+if (
+    model_type == "SARIMA (Seasonal)"
+    and current_freq == "D"
+    and s > MAX_DAILY_SEASONAL_PERIOD
+):
+    st.error(
+        f"A seasonal period of s={s} on daily data would take too long to fit. "
+        f"Use s ≤ {MAX_DAILY_SEASONAL_PERIOD} (e.g. 7 for the weekly cycle), or switch "
+        "the resolution to Weekly and use s=52 for the yearly cycle.",
+    )
+    st.stop()
+
 with st.spinner("Calculating statistical projections..."):
-    forecast_vals, model_aic, model_summary, actual_vals = run_timeseries_engine(
-        df_processed,
-        model_type,
-        p,
-        d,
-        q,
-        P,
-        D,
-        Q,
-        s,
-        periods,
-        validation_mode,
+    forecast_vals, model_aic, model_summary, actual_vals, residuals = (
+        run_timeseries_engine(
+            df_processed,
+            model_type,
+            p,
+            d,
+            q,
+            P,
+            D,
+            Q,
+            s,
+            periods,
+            validation_mode,
+        )
     )
 
 # --- Data Preparation for Visualization ---
@@ -353,6 +382,20 @@ if forecast_vals is not None:
 
 # --- Main UI ---
 st.title(f"📈 {model_type} Playground")
+page_intro(
+    "ARIMA models predict the next value from the series' own recent past (**AR**) "
+    "and from their recent prediction errors (**MA**), after removing the trend by "
+    "differencing (**I**). **SARIMA** adds the same ideas one season back, e.g. "
+    "*the same week last year*.",
+    [
+        "Start with **AR** at *Weekly* resolution and slowly raise **p**. Watch how "
+        "the forecast changes.",
+        "Tick **ADF (Stationarity Test)**. If the series is not stationary, set "
+        "**d = 1** and check again.",
+        "Switch to **SARIMA**, set P = 1, D = 1, s = 52 and turn on *Validation Mode*. "
+        "Does it beat the Seasonal Naive baseline?",
+    ],
+)
 st.markdown(f"### Historical analysis at **{resample_freq}** resolution")
 
 if forecast_vals is None:
@@ -363,18 +406,12 @@ if forecast_vals is None:
 m1, m2, m3 = st.columns(3)
 
 if validation_mode:
-    mae = mean_absolute_error(actual_vals, forecast_vals)
-    rmse = np.sqrt(mean_squared_error(actual_vals, forecast_vals))
+    scores = forecast_metrics(actual_vals, forecast_vals)
+    mae, rmse = scores["MAE"], scores["RMSE"]
     with m1:
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Mean Absolute Error (MAE)</div><div class="metric-value">{mae:.2f}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Mean Absolute Error (MAE)", f"{mae:.2f}")
     with m2:
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Root Mean Sq. Error (RMSE)</div><div class="metric-value">{rmse:.2f}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Root Mean Sq. Error (RMSE)", f"{rmse:.2f}")
     with m3:
         # Map frequency name to lowercase plural unit for the metric display
         unit_label = {
@@ -383,27 +420,16 @@ if validation_mode:
             "Monthly": "months",
             "Yearly": "years",
         }.get(resample_freq, "steps")
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Validation Period</div><div class="metric-value">{periods} {unit_label}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Validation Period", f"{periods} {unit_label}")
 else:
     with m1:
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Model AIC</div><div class="metric-value">{model_aic:.1f}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Model AIC", f"{model_aic:.1f}")
     with m2:
         peak_f = np.max(forecast_vals)
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Projected Peak</div><div class="metric-value">{peak_f:.1f}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Projected Peak", f"{peak_f:.1f}")
     with m3:
-        st.markdown(
-            f'<div class="metric-card"><div class="metric-label">Observation Points</div><div class="metric-value">{len(df_processed)}</div></div>',
-            unsafe_allow_html=True,
-        )
+        metric_card("Observation Points", f"{len(df_processed)}")
+    st.caption(f"ℹ️ **AIC:** {term('aic')}")
 
 st.markdown("<br>", unsafe_allow_html=True)
 
@@ -476,7 +502,7 @@ if any([diag_decomp, diag_corr, diag_adf]):
 
     # 1. Decomposition
     if diag_decomp:
-        st.subheader("1. Classical Decomposition")
+        st.subheader("Step 1: Classical Decomposition")
         st.write(
             f"Isolating Trend and Seasonality using **{decomp_mode.capitalize()}** logic (Period: {decomp_period}).",
         )
@@ -526,10 +552,37 @@ if any([diag_decomp, diag_corr, diag_adf]):
         except Exception as e:
             st.error(f"Could not perform decomposition: {e}")
 
-    # 2. Correlation Analysis
+    # 2. ADF Test
+    if diag_adf:
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.subheader("Step 2: Stationarity Test (ADF)")
+        st.write("Checking if the series mean and variance are constant over time.")
+
+        try:
+            # Using diag_series which respects the Diagnostic Differencing Order
+            # and adf_max_lags for deeper regression inspection
+            adf_res = adfuller(diag_series, maxlag=adf_max_lags)
+            adf_stat, p_val = adf_res[0], adf_res[1]
+
+            stat_col, p_col, res_col = st.columns(3)
+            stat_col.metric("ADF Statistic", f"{adf_stat:.3f}")
+            p_col.metric("p-value", f"{p_val:.4f}")
+
+            if p_val < 0.05:
+                res_col.success("✅ Stationary (Series is stable)")
+            else:
+                res_col.error("❌ Non-Stationary (Needs Differencing)")
+
+            st.caption(
+                f"Testing series with differencing order: {diag_diff_order} | Max Lags: {adf_max_lags or 'Auto'}",
+            )
+        except Exception as e:
+            st.error(f"Could not calculate ADF: {e}")
+
+    # 3. Correlation Analysis
     if diag_corr:
         st.markdown("<br>", unsafe_allow_html=True)
-        st.subheader("2. Correlation Analysis (ACF & PACF)")
+        st.subheader("Step 3: Correlation Analysis (ACF & PACF)")
         st.info(
             f"Showing correlations for data with **d={diag_diff_order}** differencing.",
         )
@@ -588,32 +641,53 @@ if any([diag_decomp, diag_corr, diag_adf]):
                 width="stretch",
             )
 
-    # 3. ADF Test
-    if diag_adf:
-        st.markdown("<br>", unsafe_allow_html=True)
-        st.subheader("3. Stationarity Test (ADF)")
-        st.write("Checking if the series mean and variance are constant over time.")
-
-        try:
-            # Using diag_series which respects the Diagnostic Differencing Order
-            # and adf_max_lags for deeper regression inspection
-            adf_res = adfuller(diag_series, maxlag=adf_max_lags)
-            adf_stat, p_val = adf_res[0], adf_res[1]
-
-            stat_col, p_col, res_col = st.columns(3)
-            stat_col.metric("ADF Statistic", f"{adf_stat:.3f}")
-            p_col.metric("p-value", f"{p_val:.4f}")
-
-            if p_val < 0.05:
-                res_col.success("✅ Stationary (Series is stable)")
-            else:
-                res_col.error("❌ Non-Stationary (Needs Differencing)")
-
-            st.caption(
-                f"Testing series with differencing order: {diag_diff_order} | Max Lags: {adf_max_lags or 'Auto'}",
+# --- Step 4: Residual check ---
+st.markdown("---")
+st.subheader("🩺 Step 4: Is anything left to learn? (Residual check)")
+# The first values are distorted by differencing start-up; skip them
+burn_in = d + D * s + 1
+resid = residuals[burn_in:]
+n_train = len(df_processed) - (periods if validation_mode else 0)
+if len(resid) > 2 * RESIDUAL_LAGS:
+    n_lags = min(RESIDUAL_LAGS, len(resid) // 4)
+    lb_p = float(acorr_ljungbox(resid, lags=[n_lags])["lb_pvalue"].iloc[0])
+    r1, r2 = st.columns([2, 1])
+    with r1:
+        resid_df = pd.DataFrame(
+            {
+                # Residuals belong to the last len(resid) training points
+                "ds": df_processed["ds"].iloc[n_train - len(resid) : n_train],
+                "Residual": resid,
+            }
+        )
+        resid_chart = (
+            alt.Chart(resid_df)
+            .mark_line(color="#60a5fa", strokeWidth=1)
+            .encode(x=alt.X("ds:T", title="Date"), y=alt.Y("Residual:Q"))
+        )
+        zero = (
+            alt.Chart(pd.DataFrame({"y": [0]}))
+            .mark_rule(color="#f8fafc")
+            .encode(y="y:Q")
+        )
+        st.altair_chart((resid_chart + zero).properties(height=220), width="stretch")
+    with r2:
+        st.metric(
+            "Ljung-Box p-value",
+            f"{lb_p:.3f}",
+            help=f"Tests whether the first {n_lags} lags of the residuals are "
+            "correlated. Above 0.05: no clear pattern left.",
+        )
+        if lb_p >= 0.05:
+            st.success("✅ The leftovers look like random noise.")
+        else:
+            st.error(
+                "❌ The leftovers still contain a pattern the model missed. Try other "
+                "p/q values or add the seasonal part.",
             )
-        except Exception as e:
-            st.error(f"Could not calculate ADF: {e}")
+    st.caption(term("residual"))
+else:
+    st.info("Not enough residuals to run the check.")
 
 # Summary Section
 st.markdown("---")
@@ -744,6 +818,12 @@ with st.expander(
         - **AIC**: Lower is better. It rewards accuracy but penalizes you for making the model too complex.
         - **MAE/RMSE**: In Validation Mode, these tell you exactly how many 'points' off your prediction was from reality.
         """)
+
+takeaway(
+    "Plain AR/ARIMA forecasts flatten out quickly because they only look a few steps "
+    "back. NFL interest needs the seasonal part (**SARIMA**), and even then, always "
+    "check that the model really beats a simple baseline.",
+)
 
 st.markdown("---")
 st.caption(
