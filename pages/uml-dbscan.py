@@ -179,8 +179,9 @@ cluster_match_section(
 # --- How to pick eps? ---
 st.header("📏 How to pick Epsilon?")
 st.write(
-    "For every player, measure the distance to its *Min Samples*-th nearest "
-    "neighbour and sort these distances. Inside dense groups they are small; at the "
+    "For every player, measure the distance to its *(Min Samples − 1)*-th nearest "
+    "neighbour (the player itself is the first of the Min Samples) and sort these "
+    "distances. Inside dense groups they are small; at the "
     "edges they jump up. A good Epsilon sits where the curve bends upwards.",
 )
 st.caption(term("k_distance"))

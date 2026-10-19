@@ -201,10 +201,17 @@ Findings from a full read-through. Ordered by impact; file:line references are a
       `dl-perceptron.py:150-160` (also shows a stale "⏸ Pause" label). Use `on_click` callbacks like `dl.training_buttons()`.
 - [x] **CNN shows stale numbers after Reset:** `cnn_shift`/`cnn_dense` are keyed by epoch count only and survive
       `reset_training()` (`dl-cnn.py:380`).
-- [ ] **Global RNG:** `generate_ml_data` calls `np.random.seed(42)` (`ml.py:38`), resetting numpy's process-wide RNG
-      on every cache miss, and a role's players change when other roles are toggled. Use one
-      `np.random.default_rng(seed + role_index)` per role (changes the data once; re-measure the presets).
-- [ ] **k-distance off by one:** sklearn's `min_samples` counts the point itself, so the curve should use the
+- [x] **Global RNG:** `generate_ml_data` called `np.random.seed(42)`; it now uses its own `RandomState(42)` with
+      the same draw order, so the data (and every preset result) is byte-identical.
+- [ ] **A role's players change when an earlier role is toggled** (sequential draws, `ml.py` `generate_ml_data`).
+      A per-role generator fixes it but changes the data, and a scan of 160 seeds found none where every preset
+      still shows its effect (tree/SVM/log-reg/KNN overfitting gaps, forest > tree, DBSCAN = 4 clusters, single
+      linkage chaining): with ~38 test players each story is close to a coin flip. Fix together with sturdier
+      presets (more players per role or a larger default test set), then re-measure (scratchpad
+      `measure_presets.py` pattern: metric cards per preset via AppTest).
+- [ ] `tf.keras.utils.set_random_seed()` (`dl-fashion.py`, `dl-transfer.py`, `ts_models.py`) also reseeds numpy's
+      and Python's global RNGs for every session; seed the Keras initialisers/`tf.random` only.
+- [x] **k-distance off by one:** sklearn's `min_samples` counts the point itself, so the curve should use the
       (min_samples − 1)-th other neighbour (`ml.py:388`); the noise share in the caption is overstated.
 - [ ] **Early stopping edge cases** (`dl.py:324`): turning it on after the best epoch restores nothing although the
       UI says so; best weights are only saved with `epochs_per_update=1`.

@@ -28,105 +28,55 @@ def role_scale(roles) -> alt.Scale:
     return alt.Scale(domain=roles, range=[ROLE_COLORS[r] for r in roles])
 
 
+# Season stats per role: (Rush mean, Rush sd, Rec mean, Rec sd, players)
+ROLE_STATS = {
+    # Very high receiving, near-zero rushing
+    "Outside WR": (5, 5, 1100, 100, 40),
+    # High receiving, some rushing (jet sweeps)
+    "Slot WR": (80, 40, 850, 120, 35),
+    # High rushing, low receiving
+    "RB (Pure)": (1100, 120, 150, 60, 30),
+    # High rushing, medium receiving
+    "RB (Hybrid)": (850, 150, 450, 100, 30),
+    # Medium of both
+    "Tight End": (25, 15, 650, 120, 30),
+    # Low rushing, zero receiving
+    "QB (Pocket)": (50, 30, 0, 2, 25),
+    # High-rushing outliers, zero receiving
+    "QB (Dual-Threat)": (800, 100, 0, 2, 15),
+}
+ROLES = tuple(ROLE_STATS)
+
+
 @st.cache_data(max_entries=16)
 def generate_ml_data(selected_groups, extra_features=False):
     """Simulated season stats per role (fixed seed).
 
-    `extra_features=True` adds the EXTRA_FEATURES columns. They are derived from the
-    yards with their own random generator, so Rush/Rec stay identical either way.
+    Uses its own RandomState, so numpy's global RNG is never touched. The roles draw
+    one after another from that generator, which reproduces the data the presets
+    were tuned on. Side effect: a role's players change when an earlier role in
+    ROLES is toggled (see todos.md before changing this; it changes every preset).
+
+    `extra_features=True` adds the EXTRA_FEATURES columns. They come from a separate
+    generator, so Rush/Rec stay identical either way.
     """
-    np.random.seed(42)
-    data = []
-
-    # 1. Outside Wide Receivers: Very High Receiving, Near-Zero Rushing
-    if "Outside WR" in selected_groups:
-        data.append(
-            pd.DataFrame(
-                {
-                    "Rush": np.random.normal(5, 5, 40),
-                    "Rec": np.random.normal(1100, 100, 40),
-                    "True Role": "Outside WR",
-                },
-            ),
+    rng = np.random.RandomState(42)  # legacy draws = the data the presets were tuned on
+    data = [
+        pd.DataFrame(
+            {
+                "Rush": rng.normal(rush_mu, rush_sd, n),
+                "Rec": rng.normal(rec_mu, rec_sd, n),
+                "True Role": role,
+            },
         )
-
-    # 2. Slot Receivers: High Receiving, Some Rushing (Jet Sweeps)
-    if "Slot WR" in selected_groups:
-        data.append(
-            pd.DataFrame(
-                {
-                    "Rush": np.random.normal(80, 40, 35),
-                    "Rec": np.random.normal(850, 120, 35),
-                    "True Role": "Slot WR",
-                },
-            ),
-        )
-
-    # 3. Running Backs (Pure): High Rushing, Low Receiving
-    if "RB (Pure)" in selected_groups:
-        data.append(
-            pd.DataFrame(
-                {
-                    "Rush": np.random.normal(1100, 120, 30),
-                    "Rec": np.random.normal(150, 60, 30),
-                    "True Role": "RB (Pure)",
-                },
-            ),
-        )
-
-    # 4. Running Backs (Hybrid): High Rushing, Med Receiving
-    if "RB (Hybrid)" in selected_groups:
-        data.append(
-            pd.DataFrame(
-                {
-                    "Rush": np.random.normal(850, 150, 30),
-                    "Rec": np.random.normal(450, 100, 30),
-                    "True Role": "RB (Hybrid)",
-                },
-            ),
-        )
-
-    # 5. Tight Ends: Medium of both
-    if "Tight End" in selected_groups:
-        data.append(
-            pd.DataFrame(
-                {
-                    "Rush": np.random.normal(25, 15, 30),
-                    "Rec": np.random.normal(650, 120, 30),
-                    "True Role": "Tight End",
-                },
-            ),
-        )
-
-    # 6. Traditional Quarterbacks: Low Rushing, Zero Receiving
-    if "QB (Pocket)" in selected_groups:
-        data.append(
-            pd.DataFrame(
-                {
-                    "Rush": np.random.normal(50, 30, 25),
-                    "Rec": np.random.normal(0, 2, 25),
-                    "True Role": "QB (Pocket)",
-                },
-            ),
-        )
-
-    # 7. Dual-Threat Quarterbacks: High Rushing Outliers, Zero Receiving
-    if "QB (Dual-Threat)" in selected_groups:
-        data.append(
-            pd.DataFrame(
-                {
-                    "Rush": np.random.normal(800, 100, 15),
-                    "Rec": np.random.normal(0, 2, 15),
-                    "True Role": "QB (Dual-Threat)",
-                },
-            ),
-        )
-
+        for role, (rush_mu, rush_sd, rec_mu, rec_sd, n) in ROLE_STATS.items()
+        if role in selected_groups
+    ]
     if not data:
         return pd.DataFrame(columns=["Rush", "Rec", "True Role"])
 
     df = pd.concat(data).reset_index(drop=True)
-    df[["Rush", "Rec"]] = df[["Rush", "Rec"]].clip(lower=0)
+    df[FEATURES] = df[FEATURES].clip(lower=0)
     if extra_features:
         df = add_extra_features(df)
     return df
@@ -146,17 +96,6 @@ def add_extra_features(df):
     df["Games"] = rng.integers(10, 18, n)
     df[EXTRA_FEATURES] = df[EXTRA_FEATURES].clip(lower=0).round()
     return df
-
-
-ROLES = (
-    "Outside WR",
-    "Slot WR",
-    "RB (Pure)",
-    "RB (Hybrid)",
-    "Tight End",
-    "QB (Pocket)",
-    "QB (Dual-Threat)",
-)
 
 
 DEFAULT_ROLES = ["Outside WR", "RB (Pure)", "QB (Pocket)", "Tight End"]
@@ -380,12 +319,23 @@ def k_selection_section(x, current_k, method="kmeans") -> None:
     )
 
 
+def ordinal(n: int) -> str:
+    """1st, 2nd, 3rd, 4th, ..., 11th, 12th, 13th, 21st."""
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")  # noqa: PLR2004
+    return f"{n}{suffix}"
+
+
 def k_distance_section(x, min_samples, eps, unit="yards") -> None:
-    """Sorted distance to the k-th nearest neighbour, the classic aid for choosing eps."""
+    """Sorted distance to the k-th nearest neighbour, the classic aid for choosing eps.
+
+    DBSCAN counts the point itself towards `min_samples`, so a player is a core
+    point when its (min_samples - 1)-th nearest *other* player is within eps.
+    """
     from sklearn.neighbors import NearestNeighbors  # noqa: PLC0415
 
     x = np.asarray(x, dtype=float)
-    k = min(min_samples, len(x) - 1)
+    k = max(1, min(min_samples - 1, len(x) - 1))
+    # Querying the training points returns each point itself as neighbour 0
     dist, _ = NearestNeighbors(n_neighbors=k + 1).fit(x).kneighbors(x)
     kth = np.sort(dist[:, k])
     df = pd.DataFrame({"Player (sorted)": np.arange(len(kth)), "Distance": kth})
@@ -395,7 +345,8 @@ def k_distance_section(x, min_samples, eps, unit="yards") -> None:
         .encode(
             x="Player (sorted):Q",
             y=alt.Y(
-                "Distance:Q", title=f"Distance to {k}th nearest neighbour ({unit})"
+                "Distance:Q",
+                title=f"Distance to {ordinal(k)} nearest neighbour ({unit})",
             ),
         )
     )
@@ -407,7 +358,9 @@ def k_distance_section(x, min_samples, eps, unit="yards") -> None:
     st.altair_chart((line + rule).properties(height=240), width="stretch")
     noise_share = float(np.mean(kth > eps))
     st.caption(
-        f"Every player, sorted by how far away their {k}th nearest neighbour is. "
+        f"Every player, sorted by how far away their {ordinal(k)} nearest neighbour "
+        f"is ({ordinal(k)}, because the player itself counts towards Min Samples = "
+        f"{min_samples}). "
         "Players in dense groups are on the flat left part; outliers shoot up on the "
         f"right. Pick **eps** (pink line) near the *knee* where the curve bends up. "
         f"With eps = {eps:g}, about {noise_share:.0%} of players lie above the line "
