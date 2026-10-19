@@ -25,7 +25,7 @@ Run Streamlit from the repo root: pages load data via relative paths like `./dat
 
 ## Architecture
 
-- **Entry points** `app.py` and `prophet_app.py` build navigation with `st.navigation`/`st.Page` and call `enter_page()` before `page.run()`. Adding a page means creating a file in `pages/`, registering it in `app.py` and adding it to the learning paths in `pages/start.py`. `prophet_app.py` uses its own copies of the homepage and data page (`start_prophet.py`, `data_prophet.py`), limited to Prophet content. Keep `data_prophet.py` in sync with `data.py` for the NFL trends dataset.
+- **Entry points** `app.py` and `prophet_app.py` build navigation with `st.navigation`/`st.Page` and call `enter_page()` before `page.run()`. Adding a page means creating a file in `pages/`, registering it in `app.py` and adding it to the learning paths in `pages/start.py`. `prophet_app.py` uses its own homepage and data page (`start_prophet.py`, `data_prophet.py`), limited to Prophet content; both data pages render the NFL trends explorer from `pages/utils/trends_explorer.py`.
 - **Pages** (`pages/*.py`) are standalone top-level Streamlit scripts, named by topic prefix: `uml-`, `sml-`, `ts-`/`ts_`, `dl-`, plus `start.py` and `data.py`.
 - **Shared modules** (`pages/utils/`):
   - `ui.py`: `apply_base_css(accent)`, `metric_card()`, and the beginner components `page_intro()` (👋 Start here), `takeaway()` (🎓), `advanced_mode()` and `preset_buttons()`.

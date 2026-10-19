@@ -69,8 +69,10 @@ Priority order: **Phase 0 → 1 → 2 (Time Series) → 3 (Deep Learning / CV) �
       season for slow models (SARIMA, Random Forest): 12 folds, ~15 s. Fast models keep stride = horizon.
 - [ ] Check the dark theme and the new pages (TS + DL) visually in a browser (only tested headlessly with AppTest;
       headless Chrome screenshots only capture Streamlit's loading skeleton).
-- [ ] AppTest quirk to verify in a real browser: on the CNN page, the "Random example" radio fell back to "Draw" after
-      a training rerun loop.
+- [x] CNN "Random example" radio fell back to "Draw" after training: an `st.rerun()` fired in the sidebar *before*
+      the radio was drawn dropped its value. `training_buttons()` now uses `on_click` callbacks (no early rerun).
+      The same early-rerun pattern still exists in the sidebars of `ts-lstm`, `sml-tree`, `sml-svm`, `sml-log_reg`
+      and `uml-kmeans`; switch them to callbacks if widgets there lose their values.
 
 ## Phase 3: Deep Learning / Computer Vision ✅
 
@@ -91,14 +93,18 @@ Priority order: **Phase 0 → 1 → 2 (Time Series) → 3 (Deep Learning / CV) �
 - [x] **Transfer Learning** (`dl-transfer.py`): frozen MobileNetV2 (alpha 0.35, 96×96) embeddings precomputed
       offline in `data/flowers_96.npz` (10 MB, 5×80 photos); head vs. scratch CNN (5 photos/class: 57% vs. 39%;
       50: 80% vs. 54%); backbone only loaded (~27 MB) for user uploads.
-- [ ] ⚠️ Not verified on Streamlit Cloud: total RAM with MNIST + Fashion caches (~150 MB as float16) plus TensorFlow.
+- [x] RAM measured locally (macOS, one process, AppTest): TensorFlow import 545 MB; after visiting and training on
+      every DL page ~1.07 GB (NN page +160 MB incl. the MNIST cache, CNN +140, Fashion +70, Transfer +70). Three
+      NN → CNN → Fashion cycles stay flat at ~1.0 GB, so there's no per-visit leak.
+- [ ] ⚠️ Still not verified on Streamlit Cloud (Linux): if it runs out of memory, the first lever is TensorFlow itself
+      (e.g. `tensorflow-cpu`), not the dataset caches.
 
 <details><summary>Original Phase 3 plan</summary>
 
 
 ### Existing page
 
-- [ ] **Neural Network (`dl-nn_mnist.py`)**
+- [x] **Neural Network (`dl-nn_mnist.py`)**
   - Track **validation loss** (only val accuracy today) and plot train vs. val in one chart, so overfitting is visible.
   - Add a **confusion matrix** and a **"most confident mistakes"** gallery after training.
   - Guided intro: what a neuron, a layer, an epoch and a learning rate are. "Try this" presets: *0 hidden layers
@@ -108,18 +114,18 @@ Priority order: **Phase 0 → 1 → 2 (Time Series) → 3 (Deep Learning / CV) �
 
 ### New pages
 
-- [ ] **Gradient Descent / Perceptron (`dl-perceptron.py`)**: pure numpy, 2D toy data (e.g. the synthetic NFL player
+- [x] **Gradient Descent / Perceptron (`dl-perceptron.py`)**: pure numpy, 2D toy data (e.g. the synthetic NFL player
       data from `pages/utils/ml.py`). Single neuron → decision line moving per step, loss curve, and a loss-surface
       contour with the descent path. LR slider shows too-small / good / too-large. Put this **first** in the DL section.
-- [ ] **CNN on MNIST (`dl-cnn.py`)**: replace "Under Construction".
+- [x] **CNN on MNIST (`dl-cnn.py`)**: replace "Under Construction".
   - Explain convolution with a hand-picked kernel (edge detector) on a drawn digit before any training.
   - Small CNN (Conv-Pool-Conv-Pool-Dense), live training, learned filters + feature maps for the drawn input.
   - Head-to-head vs. the dense NN: accuracy and parameter count. Shift the digit a few pixels to show translation robustness.
   - Reuse the canvas, preprocessing and training-loop code. Extract them into `pages/utils/dl.py` first.
-- [ ] **Fashion-MNIST & Overfitting (`dl-fashion.py`)**: harder dataset, small train subset to force overfitting.
+- [x] **Fashion-MNIST & Overfitting (`dl-fashion.py`)**: harder dataset, small train subset to force overfitting.
       Toggles for Dropout, L2, Data Augmentation and Early Stopping, with train vs. val curves side by side.
       "Why MNIST is too easy" comparison.
-- [ ] **Transfer Learning (`dl-transfer.py`)**: pretrained MobileNetV2 (smallest variant, `alpha=0.35`, 96×96 input)
+- [x] **Transfer Learning (`dl-transfer.py`)**: pretrained MobileNetV2 (smallest variant, `alpha=0.35`, 96×96 input)
       as a frozen feature extractor + small trainable head on a small image set (e.g. a subset of
       `tf_flowers`, or NFL logos if a dataset exists). Compare with a CNN trained from scratch on the same few images.
   - Risk: weight download and RAM on Streamlit Cloud. Cache weights with `@st.cache_resource`, and consider
@@ -132,8 +138,11 @@ Priority order: **Phase 0 → 1 → 2 (Time Series) → 3 (Deep Learning / CV) �
 - [x] Dataset registry with a `type` per entry: NFL Trends (timeseries), Synthetic Player Stats (tabular: scatter,
       per-role summary + descriptions, "simulated" note), MNIST / Fashion-MNIST / Flowers (image: samples per class,
       class balance, average image). Each card has "Used on" page links.
-- [ ] NFL Trends: seasonal-plot / year-over-year view and a weekly/monthly resample toggle.
-- [ ] (original item) Generalise `pages/data.py` from "one time-series CSV" to a **dataset registry** with a type per entry
+- [x] NFL Trends: Daily/Weekly/Monthly resolution toggle on the trend chart and a new "Year over Year" tab (one line
+      per NFL year May–April, highlight seasons, average season, average per year).
+- [x] The NFL Trends explorer lives in `pages/utils/trends_explorer.py`, shared by `data.py` and `data_prophet.py`
+      (which now has no dataset selector), so the two can't drift apart any more.
+- [x] (original item) Generalise `pages/data.py` from "one time-series CSV" to a **dataset registry** with a type per entry
       (`timeseries`, `image`, `tabular`), each with its own explorer view:
   - **NFL Google Trends** (existing): add a seasonal-plot / year-over-year view and a weekly/monthly resample toggle.
   - **Synthetic NFL Player Stats** (`generate_ml_data`, used by all UML/SML pages): scatter by role, role
@@ -141,8 +150,8 @@ Priority order: **Phase 0 → 1 → 2 (Time Series) → 3 (Deep Learning / CV) �
   - **MNIST** (NN + CNN pages): sample grid per digit, class balance, the "average digit" image.
   - **Fashion-MNIST** (when its page lands): same image explorer with class names.
   - **Transfer-learning image set** (when its page lands): sample grid, source and licence.
-- [ ] Add a "Used on pages: …" line to each dataset card, linking to those pages.
-- [ ] `pages/data_prophet.py` (standalone Prophet app) must stay **NFL Trends only**. After the schedule module
+- [x] Add a "Used on pages: …" line to each dataset card, linking to those pages.
+- [x] `pages/data_prophet.py` (standalone Prophet app) must stay **NFL Trends only**. After the schedule module
       refactor, update it with the 2019 fix and the new trend views, but none of the image/tabular datasets.
       Drop the dataset selector there, since there is only one dataset.
 
