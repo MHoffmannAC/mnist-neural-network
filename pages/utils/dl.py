@@ -215,6 +215,7 @@ def reset_training(prefix: str, build_fn) -> None:
     st.session_state[_key(prefix, "history")] = empty_history()
     st.session_state[_key(prefix, "training")] = False
     st.session_state[_key(prefix, "stopped_early")] = False
+    st.session_state[_key(prefix, "run")] = st.session_state.get(_key(prefix, "run"), 0) + 1
 
 
 def ensure_model(prefix: str, config: dict, build_fn) -> None:
@@ -234,6 +235,12 @@ def history_of(prefix: str) -> dict[str, list[float]]:
 
 def epoch_of(prefix: str) -> int:
     return st.session_state.get(_key(prefix, "epoch"), 0)
+
+
+def model_version(prefix: str) -> tuple[int, int]:
+    """(run, epoch): changes with every training step and every reset. Use it as
+    the key for results the page caches about its model."""
+    return st.session_state.get(_key(prefix, "run"), 0), epoch_of(prefix)
 
 
 def is_training(prefix: str) -> bool:

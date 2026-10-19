@@ -20,6 +20,7 @@ from pages.utils.dl import (
     is_training,
     load_mnist,
     model_of,
+    model_version,
     run_training,
     shift_image,
     training_buttons,
@@ -357,30 +358,31 @@ trained_epochs = epoch_of(P)
 if not trained_epochs or is_training(P):
     st.caption("Train (and pause) the CNN first.")
 else:
+    # The dense net only depends on epochs and learning rate, not on the CNN run.
+    dense_key = (trained_epochs, lr)
     dense = st.session_state.get("cnn_dense")
-    if dense is None or dense["epochs"] != trained_epochs:
-        if st.button(
-            f"Train the dense network for {trained_epochs} epochs", type="primary"
-        ):
-            with st.spinner("Training the dense network..."), tf.device("/CPU:0"):
-                dense_model = build_dense(32, lr)
-                dense_model.fit(
-                    x_train, y_train, epochs=trained_epochs, batch_size=128, verbose=0
-                )
-            st.session_state.pop("cnn_dense", None)
-            gc.collect()
-            x_s, y_s = data.x_val[:SHIFT_SAMPLE], data.y_val[:SHIFT_SAMPLE]
-            st.session_state.cnn_dense = {
-                "epochs": trained_epochs,
-                "model": dense_model,
-                "shift_acc": shift_accuracy(dense_model, x_s, y_s),
-            }
-            st.rerun()
-    else:
+    if dense is not None and dense["key"] != dense_key:
+        dense = None
+    x_s, y_s = data.x_val[:SHIFT_SAMPLE], data.y_val[:SHIFT_SAMPLE]
+    if dense is None and st.button(
+        f"Train the dense network for {trained_epochs} epochs", type="primary"
+    ):
+        st.session_state.pop("cnn_dense", None)
+        gc.collect()
+        with st.spinner("Training the dense network..."), tf.device("/CPU:0"):
+            dense_model = build_dense(32, lr)
+            dense_model.fit(
+                x_train, y_train, epochs=trained_epochs, batch_size=128, verbose=0
+            )
+        dense = st.session_state.cnn_dense = {
+            "key": dense_key,
+            "model": dense_model,
+            "shift_acc": shift_accuracy(dense_model, x_s, y_s),
+        }
+    if dense is not None:
         cached = st.session_state.get("cnn_shift")
-        if cached is None or cached[0] != trained_epochs:
-            x_s, y_s = data.x_val[:SHIFT_SAMPLE], data.y_val[:SHIFT_SAMPLE]
-            cached = (trained_epochs, shift_accuracy(model, x_s, y_s))
+        if cached is None or cached[0] != model_version(P):
+            cached = (model_version(P), shift_accuracy(model, x_s, y_s))
             st.session_state.cnn_shift = cached
         cnn_acc, dense_acc = cached[1], dense["shift_acc"]
         dense_params = dense["model"].count_params()

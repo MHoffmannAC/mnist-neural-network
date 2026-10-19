@@ -28,6 +28,7 @@ from pages.utils.ui import (
     preset_buttons,
     takeaway,
     term,
+    toggle,
 )
 
 # --- Page Configuration ---
@@ -141,13 +142,14 @@ with st.sidebar:
                     "⏸ Pause" if st.session_state.svm_is_training else "🚀 Train"
                 )
                 btn_disabled = False
-            if st.button(btn_label, disabled=btn_disabled):
-                st.session_state.svm_is_training = not st.session_state.svm_is_training
-                st.rerun()
+            st.button(
+                btn_label,
+                disabled=btn_disabled,
+                on_click=toggle,
+                args=("svm_is_training",),
+            )
         with col2:
-            if st.button("♻️ Reset"):
-                reset_iterative()
-                st.rerun()
+            st.button("♻️ Reset", on_click=reset_iterative)
     else:
         st.info("Exact mode computes the optimal boundary instantly.")
 

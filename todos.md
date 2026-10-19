@@ -196,10 +196,10 @@ Findings from a full read-through. Ordered by impact; file:line references are a
       for ARIMA: drop "Yearly" (`:74`).
 - [x] **CV fold slider crashes with one fold** (`st.slider(1, 1)`, `ts-validation.py:299`).
 - [x] **CV silently replaces failed models with Naive** (and caches it) (`ts-validation.py:63-65`): warn instead.
-- [ ] **Early `st.rerun()` before later widgets are drawn** (drops their values): `ts-lstm.py:97-103`,
+- [x] **Early `st.rerun()` before later widgets are drawn** (drops their values): `ts-lstm.py:97-103`,
       `sml-tree.py:147-154`, `sml-log_reg.py:178-184`, `sml-svm.py:144-150`, `uml-kmeans.py:179-190`,
       `dl-perceptron.py:150-160` (also shows a stale "⏸ Pause" label). Use `on_click` callbacks like `dl.training_buttons()`.
-- [ ] **CNN shows stale numbers after Reset:** `cnn_shift`/`cnn_dense` are keyed by epoch count only and survive
+- [x] **CNN shows stale numbers after Reset:** `cnn_shift`/`cnn_dense` are keyed by epoch count only and survive
       `reset_training()` (`dl-cnn.py:380`).
 - [ ] **Global RNG:** `generate_ml_data` calls `np.random.seed(42)` (`ml.py:38`), resetting numpy's process-wide RNG
       on every cache miss, and a role's players change when other roles are toggled. Use one

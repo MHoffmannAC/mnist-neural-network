@@ -14,6 +14,7 @@ from pages.utils.ui import (
     preset_buttons,
     takeaway,
     term,
+    toggle,
 )
 
 st.set_page_config(layout="wide", page_title="Gradient Descent Playground")
@@ -148,16 +149,15 @@ preset_buttons(
 )
 
 b1, b2, b3, b4, b5 = st.columns(5)
-if b1.button("1 step"):
-    run_steps(1)
-if b2.button("10 steps"):
-    run_steps(10)
-if b3.button("100 steps"):
-    run_steps(100)
-if b4.button("⏸ Pause" if st.session_state.pc_playing else "▶ Play"):
-    st.session_state.pc_playing = not st.session_state.pc_playing
-if b5.button("↺ Reset"):
-    reset()
+b1.button("1 step", on_click=run_steps, args=(1,))
+b2.button("10 steps", on_click=run_steps, args=(10,))
+b3.button("100 steps", on_click=run_steps, args=(100,))
+b4.button(
+    "⏸ Pause" if st.session_state.pc_playing else "▶ Play",
+    on_click=toggle,
+    args=("pc_playing",),
+)
+b5.button("↺ Reset", on_click=reset)
 
 w = st.session_state.pc_w
 path = pd.DataFrame(st.session_state.pc_path, columns=["w1", "w2", "b", "Loss"])

@@ -21,6 +21,7 @@ from pages.utils.ui import (
     page_intro,
     takeaway,
     term,
+    toggle,
 )
 
 st.set_page_config(layout="wide", page_title="LSTM NFL Playground")
@@ -94,13 +95,14 @@ with st.sidebar:
     c1, c2 = st.columns(2)
     with c1:
         label = "⏸ Pause" if st.session_state.lstm_training else "Train / Resume"
-        if st.button(label) and st.session_state.lstm_epoch < max_epochs:
-            st.session_state.lstm_training = not st.session_state.lstm_training
-            st.rerun()
+        st.button(
+            label,
+            on_click=toggle,
+            args=("lstm_training",),
+            disabled=st.session_state.lstm_epoch >= max_epochs,
+        )
     with c2:
-        if st.button("Reset Model"):
-            reset_training(window, units, lr)
-            st.rerun()
+        st.button("Reset Model", on_click=reset_training, args=(window, units, lr))
 
 # Training windows end before the test period; validation windows predict each
 # test week from the *true* previous weeks (one step ahead).

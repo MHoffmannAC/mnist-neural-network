@@ -27,6 +27,7 @@ from pages.utils.ui import (
     preset_buttons,
     takeaway,
     term,
+    toggle,
 )
 
 # --- Page Configuration ---
@@ -175,13 +176,14 @@ with st.sidebar:
             else:
                 btn_label = "⏸ Pause" if st.session_state.lr_is_training else "🚀 Train"
                 btn_disabled = False
-            if st.button(btn_label, disabled=btn_disabled):
-                st.session_state.lr_is_training = not st.session_state.lr_is_training
-                st.rerun()
+            st.button(
+                btn_label,
+                disabled=btn_disabled,
+                on_click=toggle,
+                args=("lr_is_training",),
+            )
         with col2:
-            if st.button("♻️ Reset"):
-                reset_iterative()
-                st.rerun()
+            st.button("♻️ Reset", on_click=reset_iterative)
 
 # --- Intro ---
 st.title("📈 Logistic Regression NFL Playground")

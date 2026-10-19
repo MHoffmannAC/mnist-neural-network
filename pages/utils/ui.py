@@ -100,16 +100,26 @@ def advanced_mode() -> bool:
     return enabled
 
 
+def set_state(values: Mapping[str, Any]) -> None:
+    """Button callback: set several session-state keys (keyed widgets included)."""
+    for key, val in values.items():
+        st.session_state[key] = val
+
+
+def toggle(key: str) -> None:
+    """Button callback: flip a boolean in session state, e.g. Train/Pause.
+
+    Use callbacks (`on_click=`) instead of `if st.button(): ...; st.rerun()`: an
+    early rerun drops the values of widgets that haven't been drawn yet in that run.
+    """
+    st.session_state[key] = not st.session_state.get(key, False)
+
+
 def preset_buttons(presets: Mapping[str, Mapping[str, Any]]) -> None:
     """One-click experiments: each button sets keyed widgets to the given values."""
-
-    def apply(values: Mapping[str, Any]) -> None:
-        for key, val in values.items():
-            st.session_state[key] = val
-
     cols = st.columns(len(presets))
     for col, (label, values) in zip(cols, presets.items(), strict=True):
-        col.button(label, on_click=apply, args=(values,))
+        col.button(label, on_click=set_state, args=(values,))
 
 
 def term(name: str) -> str:

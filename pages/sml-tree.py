@@ -23,8 +23,10 @@ from pages.utils.ui import (
     metric_card,
     page_intro,
     preset_buttons,
+    set_state,
     takeaway,
     term,
+    toggle,
 )
 
 # --- Page Configuration ---
@@ -144,14 +146,18 @@ with st.sidebar:
             else:
                 btn_label = "⏸ Pause" if st.session_state.dt_is_training else "🚀 Grow"
                 btn_disabled = False
-            if st.button(btn_label, disabled=btn_disabled):
-                st.session_state.dt_is_training = not st.session_state.dt_is_training
-                st.rerun()
+            st.button(
+                btn_label,
+                disabled=btn_disabled,
+                on_click=toggle,
+                args=("dt_is_training",),
+            )
         with col2:
-            if st.button("♻️ Reset"):
-                st.session_state.dt_is_training = False
-                st.session_state.dt_current_depth = 1
-                st.rerun()
+            st.button(
+                "♻️ Reset",
+                on_click=set_state,
+                args=({"dt_is_training": False, "dt_current_depth": 1},),
+            )
     else:
         st.info("Exact mode computes the tree for the full depth instantly.")
 

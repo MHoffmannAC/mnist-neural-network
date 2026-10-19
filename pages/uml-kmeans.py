@@ -88,6 +88,13 @@ def step(k):
         st.session_state.km_converged = True
 
 
+def run_to_end(k):
+    for _ in range(200):
+        step(k)
+        if st.session_state.km_converged:
+            break
+
+
 def inertia(df, centroids):
     total = 0.0
     for i, center in centroids.iterrows():
@@ -176,18 +183,10 @@ with col_info:
     else:
         st.info(f"Next step: **{st.session_state.km_phase}**")
 
-    if st.button("Next Step ➡️", disabled=st.session_state.km_converged):
-        step(k)
-        st.rerun()
-    if st.button("⏩ Run to the end", disabled=st.session_state.km_converged):
-        for _ in range(200):
-            step(k)
-            if st.session_state.km_converged:
-                break
-        st.rerun()
-    if st.button("♻️ New starting centres"):
-        reset_state(data, k, init)
-        st.rerun()
+    done = st.session_state.km_converged
+    st.button("Next Step ➡️", disabled=done, on_click=step, args=(k,))
+    st.button("⏩ Run to the end", disabled=done, on_click=run_to_end, args=(k,))
+    st.button("♻️ New starting centres", on_click=reset_state, args=(data, k, init))
 
     st.markdown("---")
     metric_card("Iteration", f"{st.session_state.km_iteration}")
