@@ -213,7 +213,7 @@ Findings from a full read-through. Ordered by impact; file:line references are a
       and Python's global RNGs for every session; seed the Keras initialisers/`tf.random` only.
 - [x] **k-distance off by one:** sklearn's `min_samples` counts the point itself, so the curve should use the
       (min_samples − 1)-th other neighbour (`ml.py:388`); the noise share in the caption is overstated.
-- [ ] **Early stopping edge cases** (`dl.py:324`): turning it on after the best epoch restores nothing although the
+- [x] **Early stopping edge cases** (`dl.py:324`): turning it on after the best epoch restores nothing although the
       UI says so; best weights are only saved with `epochs_per_update=1`.
 - [ ] **Fashion page loads the full MNIST cache (~110 MB) for 10 thumbnails** in a collapsed expander
       (`dl-fashion.py:247`) and `linear_baselines` trains on both datasets: precompute the thumbnails and accuracies.

@@ -296,7 +296,9 @@ def run_training(  # noqa: PLR0913
     Call this at the very end of the page. `patience` enables early stopping: training
     halts once the validation loss hasn't improved for that many epochs, and the best
     weights are restored. `x_transform` (e.g. data augmentation) is applied to the
-    training images before each chunk of epochs.
+    training images before each chunk of epochs. The best epoch's weights are always
+    kept (also mid-chunk and while early stopping is off), so switching early
+    stopping on later still restores them.
     """
     if not is_training(prefix):
         return
@@ -310,6 +312,17 @@ def run_training(  # noqa: PLR0913
     model = model_of(prefix)
     target = min(epoch + epochs_per_update, max_epochs)
     x_fit = x_transform(x_train) if x_transform else x_train
+    best_key = _key(prefix, "best_weights")
+
+    class KeepBest(tf.keras.callbacks.Callback):
+        """Copy the weights after every epoch that sets a new best validation loss."""
+
+        def on_epoch_end(self, _epoch, logs=None):
+            val_loss = (logs or {}).get("val_loss")
+            best = st.session_state.get(best_key)
+            if val_loss is not None and (best is None or val_loss < best[0]):
+                st.session_state[best_key] = (val_loss, self.model.get_weights())
+
     # Tiny models train faster on the CPU than on the Apple GPU (MPS)
     with tf.device("/CPU:0"):
         hist = model.fit(
@@ -320,6 +333,7 @@ def run_training(  # noqa: PLR0913
             validation_data=validation_data,
             batch_size=batch_size,
             verbose=0,
+            callbacks=[KeepBest()],
         )
     del x_fit
     history = history_of(prefix)
@@ -330,13 +344,8 @@ def run_training(  # noqa: PLR0913
 
     if patience is not None:
         val_loss = history["val_loss"]
-        best_epoch = int(np.argmin(val_loss))
-        if best_epoch == len(val_loss) - 1:
-            st.session_state[_key(prefix, "best_weights")] = model.get_weights()
-        elif len(val_loss) - 1 - best_epoch >= patience:
-            best = st.session_state.get(_key(prefix, "best_weights"))
-            if best is not None:
-                model.set_weights(best)
+        if len(val_loss) - 1 - int(np.argmin(val_loss)) >= patience:
+            model.set_weights(st.session_state[best_key][1])
             st.session_state[_key(prefix, "training")] = False
             st.session_state[_key(prefix, "stopped_early")] = True
 
