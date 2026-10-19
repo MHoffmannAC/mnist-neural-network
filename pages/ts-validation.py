@@ -472,7 +472,7 @@ with st.expander("📚 Deep Dive: Time-Series Cross-Validation Concepts", expand
     with t2:
         st.write("**Train Window Size**")
         st.info(
-            "Since we are fitting SARIMA, ensure your window size covers at least two seasonal periods (e.g., 104 weeks) to allow the model to learn the year-over-year impact.",
+            "Seasonal models (Seasonal Naive, Holt-Winters, SARIMA) need at least one full season to copy, and two (e.g. 104 weeks) to learn the year-over-year pattern reliably. Naive and Global Mean work with any window.",
         )
     with t3:
         st.write("**Step Size**")

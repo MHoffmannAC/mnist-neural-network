@@ -93,7 +93,8 @@ with st.sidebar:
         "Model Type",
         ["Exact (SVC)", "Iterative (SGD)"],
         key="svm_mode",
-        help="Exact finds the perfect boundary instantly. Iterative shows the learning process.",
+        help="Exact solves for the widest-margin boundary (for the chosen C and kernel) "
+        "instantly. Iterative shows the learning process.",
     )
 
     st.markdown("---")
@@ -354,8 +355,8 @@ col_exp1, col_exp2 = st.columns(2)
 with col_exp1:
     st.subheader("Exact vs. Iterative")
     st.write("""
-    - **Exact (SVC)**: Uses a quadratic programming solver. It finds the absolute maximum margin possible for the kernel.
-    It is the 'correct' way to perform SVM and provides the highest accuracy.
+    - **Exact (SVC)**: Uses a quadratic programming solver. It finds the exact optimum of the SVM objective: the widest
+    margin for the chosen C and kernel. That is the best *training* objective, not a guarantee of the best test accuracy.
     - **Iterative (SGD)**: Approximates the SVM using gradient descent. It's useful for huge datasets where the exact solver is too slow,
     but for this size, it is less precise and doesn't explicitly identify support vectors.
     """)

@@ -168,8 +168,9 @@ with st.sidebar:
     use_dropout = st.toggle(
         "Dropout",
         key="fa_dropout",
-        help="During training, randomly switch off 30% of the neurons in every step, so "
-        "the network can't rely on a few memorised details.",
+        help="During training, randomly switch off some of the neurons in every step "
+        "(30% by default; Advanced mode lets you change it), so the network can't rely "
+        "on a few memorised details.",
     )
     use_l2 = st.toggle(
         "L2 weight penalty",
@@ -187,8 +188,9 @@ with st.sidebar:
     use_es = st.toggle(
         "Early stopping",
         key="fa_es",
-        help="Stop as soon as the validation loss hasn't improved for 3 epochs and go "
-        "back to the best weights.",
+        help="Stop as soon as the validation loss hasn't improved for a few epochs (3 by "
+        "default; Advanced mode lets you change this *patience*) and go back to the "
+        "best weights.",
     )
     st.caption(
         "Each remedy makes memorising harder. Stack too many and the network can't "

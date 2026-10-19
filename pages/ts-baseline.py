@@ -190,7 +190,7 @@ st.title(f"📊 {model_type} Baseline")
 page_intro(
     "A baseline is the simplest forecast you can make, like *next week looks like "
     "this week*. It needs no training and sets the bar that every real model has to "
-    "beat. The data is the daily Google search interest in **NFL** since 2009.",
+    "beat. The data is the daily Google search interest in **NFL** from 2010 to 2024.",
     [
         "Pick **Naive**: the forecast is a flat line, because it just repeats the "
         "last value it has seen.",
@@ -366,7 +366,7 @@ with c2:
     <div class="explanation-box">
     <b>Drift and Trend baselines</b> are essential for data that shows clear growth. 
     <br><br>
-    NFL interest has grown significantly since 2009. A standard Naive model will always under-predict because it ignores the multi-year growth trend. 
+    NFL interest roughly doubled from 2010 to 2024. A standard Naive model will tend to under-predict because it ignores the multi-year growth trend. 
     <br><br>
     If a more complex model cannot beat the best baseline, it is not capturing anything the baseline doesn't already know.
     </div>

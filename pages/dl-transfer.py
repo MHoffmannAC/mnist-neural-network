@@ -21,12 +21,12 @@ from pages.utils.ui import (
 st.set_page_config(layout="wide", page_title="Transfer Learning Playground")
 apply_base_css("amber")
 
-TRAIN_POOL = 50  # per class; the remaining 30 photos per class are the test set
+TRAIN_POOL = 50  # per class; the remaining photos (30 of 80) are the test set
 SIZE_OPTIONS = [5, 10, 20, 50]
 
 
 def split_indices(labels, n_per_class):
-    """First n photos per class for training (pool of 50), the last 30 for testing."""
+    """First n photos per class for training (from the first TRAIN_POOL), the rest for testing."""
     train, test = [], []
     for c in np.unique(labels):
         idx = np.flatnonzero(labels == c)
@@ -172,8 +172,8 @@ with st.sidebar:
         SIZE_OPTIONS,
         key="tl_n",
         help=term("training_size")
-        + " Both models get exactly the same photos; 30 other photos per flower "
-        "are kept aside for testing.",
+        + f" Both models get exactly the same photos, picked from the first "
+        f"{TRAIN_POOL} of each flower; the rest are kept aside for testing.",
     )
 
     hidden, head_epochs, scratch_epochs = False, 60, 40
@@ -197,6 +197,7 @@ with st.sidebar:
 data = load_flowers()
 classes = data["classes"]
 labels = data["labels"]
+n_test = len(split_indices(labels, n_per_class)[1])
 
 # --- Main UI ---
 st.title("🌼 Transfer Learning: Reusing a Pretrained Network")
@@ -286,7 +287,7 @@ st.subheader("Step 3: Pretrained + head vs. CNN from scratch")
 st.markdown(
     f"Both models learn from the same **{n_per_class * len(classes)} photos** "
     f"({n_per_class} per flower) and are tested on the same "
-    f"**{(80 - TRAIN_POOL) * len(classes)} unseen photos**.",
+    f"**{n_test} unseen photos**.",
 )
 
 config = (n_per_class, hidden, head_epochs, scratch_epochs)
@@ -330,7 +331,7 @@ with tab_head:
 with tab_scratch:
     history_charts(scratch_res["history"], color_train="#fbbf24")
 st.caption(
-    "Here the validation curve uses the 150 test photos. With only a few training "
+    f"Here the validation curve uses the {n_test} test photos. With only a few training "
     "photos, the from-scratch CNN quickly reaches high training accuracy but stays "
     "poor on the test photos: it memorises instead of learning what a flower is.",
 )

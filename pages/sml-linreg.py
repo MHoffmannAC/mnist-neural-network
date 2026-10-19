@@ -142,7 +142,10 @@ with c4:
 st.caption(
     "Scores on the **training** players. **MAE:** the average miss in yards. "
     "**R²:** the share of the differences between players that the line explains "
-    "(1 = perfect, 0 = no better than always guessing the average).",
+    "(1 = perfect, 0 = no better than always guessing the average). Why is R² so "
+    "high? In this simulated data, *Targets* is computed from the receiving yards "
+    "(yards ÷ ~8 per target, plus noise), so a line fits by construction. Real NFL "
+    "data would be messier.",
     help=term("r2"),
 )
 if reveal and your_mae <= best_mae + 0.5:

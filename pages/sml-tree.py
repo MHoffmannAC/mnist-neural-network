@@ -166,8 +166,9 @@ st.title("🌳 Decision Tree NFL Playground")
 page_intro(
     "A decision tree classifies players by asking a series of yes/no questions, such "
     "as *Rushing yards > 400?*. Each question splits the players into two groups, "
-    "until every group is (almost) one role. We train it on 70% of the players and "
-    "test it on the 30% it has never seen.",
+    "until every group is (almost) one role. We train it on "
+    f"{1 - test_size:.0%} of the players and test it on the {test_size:.0%} it has "
+    "never seen.",
     [
         "Click **🪵 Stump**: with only one question the tree can't tell four roles "
         "apart (*underfitting*).",

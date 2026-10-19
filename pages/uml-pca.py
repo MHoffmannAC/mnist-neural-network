@@ -205,9 +205,20 @@ with c_text:
         f"Along this single axis we keep **{fit2['ratio'][0]:.0%}** of the total "
         "spread; the rest (the grey distances to the line) is what PC2 would capture.",
     )
+    rush_w, rec_w = direction
+    if rush_w * rec_w < 0 and min(abs(rush_w), abs(rec_w)) > 0.25:  # noqa: PLR2004
+        pc1_meaning = (
+            "runs from *receivers* (lots of receiving yards) to *runners* (lots of "
+            "rushing yards)"
+        )
+    elif min(abs(rush_w), abs(rec_w)) > 0.25:  # noqa: PLR2004
+        pc1_meaning = "measures the total yards (rushing and receiving together)"
+    else:
+        main = "receiving" if abs(rec_w) > abs(rush_w) else "rushing"
+        pc1_meaning = f"is almost just the {main} yards"
     st.caption(
-        "PC1 here runs from *receivers* (lots of receiving yards) to *runners* "
-        "(lots of rushing yards), which is exactly how the roles differ.",
+        f"With the selected roles, PC1 {pc1_meaning}: the direction in which these "
+        "players differ the most.",
     )
 
 # --- Step 2: the full data ---
@@ -306,7 +317,10 @@ with c_map:
                 alt.Tooltip("PC2:Q", format=".2f"),
             ],
         )
-        .properties(height=380, title="Every player, squeezed from 7 numbers to 2")
+        .properties(
+            height=380,
+            title=f"Every player, squeezed from {len(features)} numbers to 2",
+        )
         .interactive(),
         width="stretch",
     )

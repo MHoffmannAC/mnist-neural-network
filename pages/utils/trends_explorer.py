@@ -15,7 +15,7 @@ from pages.utils.ts import load_nfl_trends, resample_trends
 from pages.utils.ui import metric_card, term
 
 TRENDS_DESCRIPTION = """
-            <h3>🏈 Google Search Interest: NFL (2009 - Present)</h3>
+            <h3>🏈 Google Search Interest: NFL (2010 - 2024)</h3>
             <p><strong>Source:</strong> Daily Google Search interest for the query "NFL", normalized on a 0 to 100 scale.</p>
             <p><strong>Context & Insights:</strong></p>
             <ul>

@@ -676,17 +676,20 @@ history_charts(history)
 if history["loss"]:
     st.caption(
         "Watch the gap between the two lines: the network only *sees* the training "
-        "images, the validation images are kept aside to check that it generalises.",
+        "images, the validation images are kept aside to check that it generalises. "
+        "The loss also includes a tiny L2 penalty (0.0001 × the squared weights) "
+        "that keeps the weights small.",
+        help=term("l2"),
     )
 
 st.markdown("### 🔎 Where does the network go wrong?")
 evaluation_section(P, data.x_val, data.y_val, DIGIT_CLASSES)
 
 takeaway(
-    "Compare training and validation loss: if training keeps improving while "
-    "validation stalls or rises, the network has started memorising the training "
-    "images instead of learning what digits look like. And even a tiny network with "
-    "a few thousand weights reads handwriting surprisingly well.",
+    "Even a tiny network with a few thousand weights reads handwriting surprisingly "
+    "well: one hidden layer already beats plain logistic regression. With 60,000 "
+    "training images, these small networks hardly overfit; the *Overfitting "
+    "(Fashion-MNIST)* page shows what happens when the data is scarce.",
 )
 
 run_training(

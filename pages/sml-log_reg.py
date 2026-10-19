@@ -135,7 +135,9 @@ with st.sidebar:
         use_balanced = st.checkbox(
             "Balanced Class Weights",
             value=True,
-            help="Heavily penalizes misclassifying rare or 'hard' roles like Tight Ends.",
+            help="Give every role the same total weight: mistakes on roles with fewer "
+            "players (e.g. 25 Pocket QBs vs. 40 Outside WRs) count more, so the model "
+            "doesn't simply favour the biggest group.",
         )
         seed_val = st.slider("Random Seed (iterative start)", 0, 100, 42)
     if mode == "Iterative (Gradient Descent)":
@@ -498,9 +500,10 @@ classification_report_section(
 
 takeaway(
     "Regularisation (C) is the dial between underfitting and overfitting. Logistic "
-    "regression is a simple model, so it rarely overfits badly: even with curvy "
-    "degree-6 features the test accuracy doesn't beat the plain straight-line model. "
-    "Extra flexibility only helps if the data really needs it.",
+    "regression is a simple model, so it rarely overfits badly. In the *Curvy* preset "
+    "the degree-6 features fit the training players better, but the test accuracy "
+    "stays at the straight-line model's level: extra flexibility only helps if the "
+    "data really needs it.",
 )
 
 # --- Training Loop ---

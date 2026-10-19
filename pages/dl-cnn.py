@@ -74,7 +74,7 @@ def build_cnn(filters1, filters2, lr):
 
 
 def build_dense(units, lr):
-    """The 'Neural Network' page's architecture, for the head-to-head."""
+    """A dense network like the 'Neural Network' page's, for the head-to-head."""
     model = tf.keras.Sequential(
         [
             tf.keras.Input(shape=(28, 28, 1)),
@@ -351,8 +351,9 @@ else:
 # --- Step 4: Head-to-head ---
 st.header("Step 4: CNN vs. dense network")
 st.write(
-    "The dense network from the *Neural Network* page (one hidden layer of 32 neurons) "
-    "trained on the same images for the same number of epochs.",
+    "A dense network like the ones on the *Neural Network* page (784 pixels → one "
+    "hidden layer of 32 neurons → 10 digits), trained on the same images for the same "
+    "number of epochs.",
 )
 trained_epochs = epoch_of(P)
 if not trained_epochs or is_training(P):

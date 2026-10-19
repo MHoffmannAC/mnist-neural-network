@@ -223,18 +223,18 @@ Findings from a full read-through. Ordered by impact; file:line references are a
       Advanced is turned off *after* changing the starting point (the start returns to the default).
 
 ### 5.2 Stale or wrong texts
-- [ ] Data starts **2010-01-01**, Baseline says "since 2009" (`ts-baseline.py:192, 368`).
-- [ ] CV: "Since we are fitting SARIMA…" (`ts-validation.py:451`), but the default model is Seasonal Naive.
-- [ ] CNN: "dense network from the *Neural Network* page (one hidden layer of 32 neurons)" (`dl-cnn.py:353`); that
+- [x] Data starts **2010-01-01**, Baseline says "since 2009" (`ts-baseline.py:192, 368`).
+- [x] CV: "Since we are fitting SARIMA…" (`ts-validation.py:451`), but the default model is Seasonal Naive.
+- [x] CNN: "dense network from the *Neural Network* page (one hidden layer of 32 neurons)" (`dl-cnn.py:353`); that
       page defaults to 2×16.
-- [ ] NN takeaway talks about overfitting, which barely happens there (60k images, tiny net): point to the
+- [x] NN takeaway talks about overfitting, which barely happens there (60k images, tiny net): point to the
       Overfitting page. NN always applies an undocumented L2 penalty (`dl-nn_mnist.py:112`).
-- [ ] Fashion toggle help hard-codes "30%" / "3 epochs" although Advanced mode changes them.
-- [ ] Tree "70% / 30%" (split is a slider, `sml-tree.py:163`); SVM "perfect boundary / highest accuracy"
+- [x] Fashion toggle help hard-codes "30%" / "3 epochs" although Advanced mode changes them.
+- [x] Tree "70% / 30%" (split is a slider, `sml-tree.py:163`); SVM "perfect boundary / highest accuracy"
       (`sml-svm.py:95, 355`); log-reg class-weight explanation (`:137`) and hard-coded "degree 6 doesn't beat the line"
       takeaway; PCA "7 numbers" and fixed PC1 caption although features/roles can change.
-- [ ] Transfer: hard-coded `80` photos and "150 test photos" (`dl-transfer.py:289, 333`).
-- [ ] LinReg: Targets is derived from Rec, so R² ≈ 0.9 is by construction: add a caption.
+- [x] Transfer: hard-coded `80` photos and "150 test photos" (`dl-transfer.py:289, 333`).
+- [x] LinReg: Targets is derived from Rec, so R² ≈ 0.9 is by construction: add a caption.
 
 ### 5.3 Connections between pages
 - [ ] **Almost no page links to another** (only Baseline → Leaderboard → CV). Add a `next_steps()` helper in `ui.py`
