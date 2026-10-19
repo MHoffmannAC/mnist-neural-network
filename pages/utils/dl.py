@@ -241,21 +241,29 @@ def is_training(prefix: str) -> bool:
 
 
 def training_buttons(prefix: str, max_epochs: int, build_fn) -> None:
-    """Train/Pause and Reset buttons (place inside the sidebar)."""
+    """Train/Pause and Reset buttons (place inside the sidebar).
+
+    Callbacks run before the script, so the click needs no st.rerun(). An early
+    rerun (before the page's later widgets are drawn) can drop those widgets' values.
+    """
+
+    def toggle():
+        if epoch_of(prefix) < max_epochs:
+            st.session_state[_key(prefix, "training")] = not is_training(prefix)
+            st.session_state[_key(prefix, "stopped_early")] = False
+
     c1, c2 = st.columns(2)
-    training = is_training(prefix)
-    if (
-        c1.button(
-            "⏸ Pause" if training else "Train / Resume", key=f"{prefix}_train_btn"
-        )
-        and epoch_of(prefix) < max_epochs
-    ):
-        st.session_state[_key(prefix, "training")] = not training
-        st.session_state[_key(prefix, "stopped_early")] = False
-        st.rerun()
-    if c2.button("Reset Model", key=f"{prefix}_reset_btn"):
-        reset_training(prefix, build_fn)
-        st.rerun()
+    c1.button(
+        "⏸ Pause" if is_training(prefix) else "Train / Resume",
+        key=f"{prefix}_train_btn",
+        on_click=toggle,
+    )
+    c2.button(
+        "Reset Model",
+        key=f"{prefix}_reset_btn",
+        on_click=reset_training,
+        args=(prefix, build_fn),
+    )
 
 
 def training_status(prefix: str, max_epochs: int) -> None:
