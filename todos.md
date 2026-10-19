@@ -4,7 +4,7 @@ Audience: students who are brand new to Data Science. Every page should answer
 **"What is this model? What should I try? What did I just learn?"** before
 exposing every knob.
 
-Priority order: **Phase 0 → 1 → 2 (Time Series) → 3 (Deep Learning / CV) → 4 (Backlog: UML/SML)**.
+Priority order: **Phase 0 → 1 → 2 (Time Series) → 3 (Deep Learning / CV) → 4 (UML/SML) → 5 (Consistency & polish) → 6 (New pages)**.
 
 ---
 
@@ -180,3 +180,120 @@ Priority order: **Phase 0 → 1 → 2 (Time Series) → 3 (Deep Learning / CV) �
 ### Follow-ups
 - [ ] Visual check in a browser (all Phase 4 work is tested headlessly only).
 - [ ] UML/SML presets assume the default role selection unless they set the roles themselves.
+
+## Phase 5: Consistency & polish (audit of all 26 pages, 2026-10-19)
+
+Findings from a full read-through. Ordered by impact; file:line references are as of commit `14c6cc7`.
+
+### 5.1 Bugs (fix first)
+- [ ] **Prophet refits when only the view changes:** `view_mode`/`date_range` are part of the config hash
+      (`ts_prophet.py:115-116, 981`). The `cache_resource(max_entries=1)` model is shared by all users, so students
+      evict each other's model. Key only on model fields; drop the per-session `model_lock` (no page prefix, no effect
+      across sessions).
+- [ ] **Prophet country-holiday chart never shows:** checks a `bank_holidays` column Prophet never creates
+      (`ts_prophet.py:1225-1230`).
+- [ ] **SARIMA at Yearly resolution crashes** (ACF slider `max < min`, `ts-sarima.py:225`) and ~15 points are useless
+      for ARIMA: drop "Yearly" (`:74`).
+- [ ] **CV fold slider crashes with one fold** (`st.slider(1, 1)`, `ts-validation.py:299`).
+- [ ] **CV silently replaces failed models with Naive** (and caches it) (`ts-validation.py:63-65`): warn instead.
+- [ ] **Early `st.rerun()` before later widgets are drawn** (drops their values): `ts-lstm.py:97-103`,
+      `sml-tree.py:147-154`, `sml-log_reg.py:178-184`, `sml-svm.py:144-150`, `uml-kmeans.py:179-190`,
+      `dl-perceptron.py:150-160` (also shows a stale "⏸ Pause" label). Use `on_click` callbacks like `dl.training_buttons()`.
+- [ ] **CNN shows stale numbers after Reset:** `cnn_shift`/`cnn_dense` are keyed by epoch count only and survive
+      `reset_training()` (`dl-cnn.py:380`).
+- [ ] **Global RNG:** `generate_ml_data` calls `np.random.seed(42)` (`ml.py:38`), resetting numpy's process-wide RNG
+      on every cache miss, and a role's players change when other roles are toggled. Use one
+      `np.random.default_rng(seed + role_index)` per role (changes the data once; re-measure the presets).
+- [ ] **k-distance off by one:** sklearn's `min_samples` counts the point itself, so the curve should use the
+      (min_samples − 1)-th other neighbour (`ml.py:388`); the noise share in the caption is overstated.
+- [ ] **Early stopping edge cases** (`dl.py:324`): turning it on after the best epoch restores nothing although the
+      UI says so; best weights are only saved with `epochs_per_update=1`.
+- [ ] **Fashion page loads the full MNIST cache (~110 MB) for 10 thumbnails** in a collapsed expander
+      (`dl-fashion.py:247`) and `linear_baselines` trains on both datasets: precompute the thumbnails and accuracies.
+- [ ] Smaller: Baseline horizon card shows pandas codes ("52 W", `ts-baseline.py:246`); CV heading truncates model
+      names ("Evaluating **Random** performance", `ts-validation.py:283`); TS pages draw title/intro only after
+      fitting (blank page for up to ~15 s on CV); transfer page reruns the backbone on every rerun while a photo is
+      uploaded (`dl-transfer.py:377`); toggling Advanced on the perceptron silently resets the run.
+
+### 5.2 Stale or wrong texts
+- [ ] Data starts **2010-01-01**, Baseline says "since 2009" (`ts-baseline.py:192, 368`).
+- [ ] CV: "Since we are fitting SARIMA…" (`ts-validation.py:451`), but the default model is Seasonal Naive.
+- [ ] CNN: "dense network from the *Neural Network* page (one hidden layer of 32 neurons)" (`dl-cnn.py:353`); that
+      page defaults to 2×16.
+- [ ] NN takeaway talks about overfitting, which barely happens there (60k images, tiny net): point to the
+      Overfitting page. NN always applies an undocumented L2 penalty (`dl-nn_mnist.py:112`).
+- [ ] Fashion toggle help hard-codes "30%" / "3 epochs" although Advanced mode changes them.
+- [ ] Tree "70% / 30%" (split is a slider, `sml-tree.py:163`); SVM "perfect boundary / highest accuracy"
+      (`sml-svm.py:95, 355`); log-reg class-weight explanation (`:137`) and hard-coded "degree 6 doesn't beat the line"
+      takeaway; PCA "7 numbers" and fixed PC1 caption although features/roles can change.
+- [ ] Transfer: hard-coded `80` photos and "150 test photos" (`dl-transfer.py:289, 333`).
+- [ ] LinReg: Targets is derived from Rec, so R² ≈ 0.9 is by construction: add a caption.
+
+### 5.3 Connections between pages
+- [ ] **Almost no page links to another** (only Baseline → Leaderboard → CV). Add a `next_steps()` helper in `ui.py`
+      that reads `LEARNING_PATHS` (move it from `start.py` into a shared module) and renders "← Previous / Next →" plus
+      2–3 related links above `takeaway()`. Related links to add: Tree → Forest, KMeans ↔ GMM/DBSCAN/Hierarchical,
+      PCA ↔ clustering, LogReg ↔ Gradient Descent, KNN/SVM scaling → KNN, CNN "augmentation" → Overfitting,
+      every page → its dataset on the Data page, TS pages → Baselines/Leaderboard.
+- [ ] **Navigation vs homepage:** section order differs (sidebar UML, SML, TS, DL vs homepage TS, DL, UML, SML);
+      SVM/LogReg order differs; titles "DecisionTree" / "LogisticRegression" vs "Decision Tree" / "Logistic
+      Regression"; Leaderboard says "go to CV next" while the homepage lists CV first. Generate the sidebar from the
+      same `LEARNING_PATHS` so they can't drift. ❓ Decide the recommended section order (proposal: Supervised →
+      Unsupervised → Deep Learning → Time Series, since Linear Regression is the gentlest start).
+- [ ] Icons: KMeans uses `:material/home:`; `account_tree` is used by Tree and Hierarchical.
+
+### 5.4 Shared conventions (one look per section)
+- [ ] **One accent per section** (today random per page): e.g. SML green, UML purple, TS amber, DL blue.
+- [ ] **One page skeleton:** `st.title("<emoji> <Topic>: <subtitle>")` → `page_intro` → `preset_buttons` ("Try this")
+      → numbered `st.header("Step N: …")` sections → `next_steps` → `takeaway`. Today: old "X NFL Playground"
+      titles (KMeans, DBSCAN, GMM, Tree, LogReg, SVM, NN), TS pages without `st.title` (Baseline, ETS, SARIMA, Prophet,
+      ML), Steps as headers/subheaders/expanders/`####` depending on the page.
+- [ ] Unique emojis per page (🧠 GMM & NN, 🌲 Forest & Hierarchical).
+- [ ] **No inline CSS/HTML left:** NN's own `<style>` block (move to `apply_base_css("blue")`, add `metric_card`
+      KPIs), SARIMA summary box (`st.code`), Baseline `explanation-box`, Prophet's `display_metric_card`,
+      tree `.rules-container`, log-reg `.coef-container`, `<small>` in transfer, `st.markdown("<br>")` spacers.
+- [ ] **Presets everywhere:** missing on all TS pages except Prophet (SARIMA AR/ARIMA/SARIMA, ETS SES/Holt/HW,
+      Baseline Naive vs Seasonal Naive, CV Naive vs Seasonal Naive). Advanced mode missing on CV and Leaderboard.
+      UML pages + PCA/Hierarchical still call `select_roles()` without a key, so their presets can't set roles.
+- [ ] **Time series:** one default setup (Weekly, 52-week test year, validation on) on every page, plus a
+      "vs. Seasonal Naive" ΔMAE card everywhere; Prophet MAE is daily and not comparable (add Weekly or explain);
+      SARIMA forecast slider defaults to 2 years (others 1). One colour map for actual / train / test / forecast
+      and one `ts.forecast_chart()` instead of three copy-pasted chart builders (Baseline, SARIMA, Prophet).
+- [ ] **UML/SML:** one test-point marker (triangle vs diamond today), one cluster palette (`CLUSTER_COLORS` in
+      `ml.py`; four different ones today), axis titles "Rushing yards" everywhere, rounded tooltips, a shared
+      "Peek: the real roles" chart (copied in KMeans/DBSCAN/GMM), `FEATURES` from `ml.py` (redefined in 3 pages),
+      `cluster_match_section` in Hierarchical.
+- [ ] **DL:** shared `compile_classifier()` and `cached_extractor()` in `dl.py` (4 and 2 copies today), one
+      array→image helper, `shift_image` instead of hand-rolled shifts.
+- [ ] **Glossary:** 36 terms are defined but never shown. Wire them in via `term()` (e.g. dropout/l2/augmentation/
+      early_stopping on the Fashion toggles; convolution/feature_map/pooling on CNN; weight/bias/gradient/
+      cross_entropy on Gradient Descent; mae/rmse/mape, trend, d, expanding/sliding window on TS pages;
+      transfer_learning/pretrained/frozen/embedding/head on Transfer). Give `metric_card()` a `help` parameter.
+- [ ] **Spelling:** British throughout (fix "Regularization", "penalizes", "minimize", "Stabilizes",
+      "Visualization").
+- [ ] **NN page performance:** every idle rerun back-projects every neuron twice and encodes two PNGs per node; cache
+      per model/epoch. Its "feature map" (linear back-projection) clashes with the CNN meaning: rename.
+
+## Phase 6: Proposed new pages
+
+Rated by teaching value / effort (all small numpy/sklearn unless noted). ⭐ = recommended next.
+
+- [ ] ⭐ **Activation functions & non-linearity** (DL, between Gradient Descent and Neural Network): XOR/circles with
+      0 vs. 1 hidden layer, ReLU/sigmoid/tanh and their derivatives, vanishing gradients. High / low.
+- [ ] ⭐ **Regularisation: Ridge & Lasso** (SML, after Linear Regression): coefficient paths, Lasso drops *Games*.
+      High / low.
+- [ ] ⭐ **ROC curve & decision threshold** (SML): binary task (e.g. RB vs WR), precision/recall trade-off. High / low.
+- [ ] ⭐ **Decomposition & stationarity** (TS, before ARIMA): trend/season/residual, live differencing; lifts the
+      SARIMA diagnostics into a beginner page. High / medium.
+- [ ] **Cross-validation & grid search for classification** (SML): k-fold, C×γ / depth heatmap. High / medium.
+- [ ] **Bias-variance & learning curves** (SML): score vs. training size for simple vs. complex models. High / medium.
+- [ ] **Backprop visualised** (DL): 2-2-1 net, forward values and gradients on every edge. High / medium.
+- [ ] **Embeddings** (DL): small precomputed vectors (<5 MB), 2-D map, nearest neighbours, analogies. High / low-medium.
+- [ ] **Prediction intervals** (TS): why point forecasts mislead, interval coverage. Medium-high / medium.
+- [ ] **Autoencoder on MNIST** (DL): 2-D latent space, reconstructions, denoising. Medium-high / medium (reuses the
+      MNIST cache).
+- [ ] **Naive Bayes** (SML, links to GMM), **Anomaly detection** (UML: Isolation Forest vs. DBSCAN noise),
+      **t-SNE vs. PCA** (UML), **Feature engineering & pipelines** (SML, incl. a leakage demo), **Optimiser
+      comparison** (SGD/momentum/Adam on the Gradient Descent loss surface). Medium / low-medium.
+- [ ] Generative models (VAE latent grid with precomputed weights): high wow factor, high effort and memory risk.
+
