@@ -83,6 +83,14 @@ def load_mnist() -> ImageData:
     return _prepare(*tf.keras.datasets.mnist.load_data())
 
 
+def mnist_subset(max_train: int) -> ImageData:
+    """Uncached MNIST with only the first `max_train` training images (the same ones
+    as in `load_mnist()`), for one-off use without keeping the full dataset in RAM."""
+    import tensorflow as tf  # noqa: PLC0415
+
+    return _prepare(*tf.keras.datasets.mnist.load_data(), max_train=max_train)
+
+
 @st.cache_resource(max_entries=1, show_spinner="Loading Fashion-MNIST...")
 def load_fashion_mnist() -> ImageData:
     import tensorflow as tf  # noqa: PLC0415

@@ -13,7 +13,7 @@ from pages.utils.dl import (
     history_of,
     is_training,
     load_fashion_mnist,
-    load_mnist,
+    mnist_subset,
     model_of,
     run_training,
     training_buttons,
@@ -78,7 +78,8 @@ def linear_baselines(n_train=3000, epochs=10):
     """Accuracy of a purely linear model (no hidden layer) on MNIST vs. Fashion-MNIST."""
     results = {}
     for name, data in (
-        ("MNIST (digits)", load_mnist()),
+        # Not load_mnist(): its shared cache would keep ~110 MB just for this button
+        ("MNIST (digits)", mnist_subset(n_train)),
         ("Fashion-MNIST", load_fashion_mnist()),
     ):
         tf.keras.utils.set_random_seed(0)
@@ -94,6 +95,13 @@ def linear_baselines(n_train=3000, epochs=10):
             results[name] = model.evaluate(data.x_val, data.y_val, verbose=0)[1]
         del model
     return results
+
+
+@st.cache_data(max_entries=1, show_spinner=False)
+def mnist_samples():
+    """One MNIST thumbnail per digit, without keeping MNIST itself in memory."""
+    d = mnist_subset(0)
+    return sample_grid(d.x_val, d.y_val, [str(i) for i in range(10)])
 
 
 def sample_grid(x, y, labels, per_class=1):
@@ -244,12 +252,10 @@ page_intro(
 
 with st.expander("🤔 Why is MNIST too easy?", expanded=False):
     g1, g2 = st.columns(2)
-    mnist = load_mnist()
-    for col, title, d, labels in (
-        (g1, "MNIST", mnist, [str(i) for i in range(10)]),
-        (g2, "Fashion-MNIST", data, FASHION_CLASSES),
+    for col, title, (imgs, caps) in (
+        (g1, "MNIST", mnist_samples()),
+        (g2, "Fashion-MNIST", sample_grid(data.x_val, data.y_val, FASHION_CLASSES)),
     ):
-        imgs, caps = sample_grid(d.x_val, d.y_val, labels)
         col.markdown(f"**{title}**")
         col.image(imgs, width=56, caption=caps)
     st.write(
