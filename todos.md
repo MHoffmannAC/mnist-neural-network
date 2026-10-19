@@ -217,10 +217,10 @@ Findings from a full read-through. Ordered by impact; file:line references are a
       UI says so; best weights are only saved with `epochs_per_update=1`.
 - [x] **Fashion page loads the full MNIST cache (~110 MB) for 10 thumbnails** in a collapsed expander
       (`dl-fashion.py:247`) and `linear_baselines` trains on both datasets: precompute the thumbnails and accuracies.
-- [ ] Smaller: Baseline horizon card shows pandas codes ("52 W", `ts-baseline.py:246`); CV heading truncates model
-      names ("Evaluating **Random** performance", `ts-validation.py:283`); TS pages draw title/intro only after
-      fitting (blank page for up to ~15 s on CV); transfer page reruns the backbone on every rerun while a photo is
-      uploaded (`dl-transfer.py:377`); toggling Advanced on the perceptron silently resets the run.
+- [x] Smaller: Baseline horizon card showed pandas codes ("52 W"; shared `ts.UNIT_MAP` now); CV heading truncated
+      model names; SARIMA/ETS/ML/CV drew title/intro only after fitting; the transfer page reran the backbone on
+      every rerun while a photo was uploaded (now once per file). Not a bug: the perceptron only resets when
+      Advanced is turned off *after* changing the starting point (the start returns to the default).
 
 ### 5.2 Stale or wrong texts
 - [ ] Data starts **2010-01-01**, Baseline says "since 2009" (`ts-baseline.py:192, 368`).

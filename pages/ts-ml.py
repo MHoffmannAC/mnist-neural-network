@@ -156,16 +156,7 @@ feature_cfg = (
 
 df = resample_trends(load_nfl_trends(), "Weekly")
 dates, y = df["ds"].to_numpy(), df["y"].to_numpy()
-forecast_vals, future_dates, importance, preview, leakage = run_ml(
-    model_name,
-    dates,
-    y,
-    periods,
-    validation_mode,
-    feature_cfg,
-)
 
-# --- Main UI ---
 st.title(f"🤖 {model_name} Forecast")
 page_intro(
     "Classic machine-learning models don't understand time. The trick is to turn the "
@@ -179,6 +170,17 @@ page_intro(
         "Open *Why not a random split?* and compare the three error numbers.",
     ],
 )
+
+forecast_vals, future_dates, importance, preview, leakage = run_ml(
+    model_name,
+    dates,
+    y,
+    periods,
+    validation_mode,
+    feature_cfg,
+)
+
+# --- Main UI ---
 
 with st.expander("Step 1: From a time series to a table", expanded=True):
     st.dataframe(preview.style.format(precision=2), width="stretch")

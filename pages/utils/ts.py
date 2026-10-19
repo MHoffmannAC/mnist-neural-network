@@ -9,6 +9,7 @@ TRENDS_PATH = "./data/NFL_daily_trends.csv"
 # Resolution label -> pandas resample rule / number of steps in one year
 FREQ_MAP = {"Daily": "D", "Weekly": "W", "Monthly": "ME", "Yearly": "YE"}
 PERIOD_MAP = {"Daily": 365, "Weekly": 52, "Monthly": 12, "Yearly": 1}
+UNIT_MAP = {"Daily": "days", "Weekly": "weeks", "Monthly": "months", "Yearly": "years"}
 
 
 # One shared cache entry for every page (instead of one copy per page).

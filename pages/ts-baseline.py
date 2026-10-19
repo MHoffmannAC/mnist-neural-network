@@ -6,6 +6,7 @@ import streamlit as st
 from pages.utils.ts import (
     FREQ_MAP,
     PERIOD_MAP,
+    UNIT_MAP,
     forecast_metrics,
     load_nfl_trends,
     resample_trends,
@@ -243,7 +244,7 @@ if validation_mode:
         )
 else:
     with m1:
-        metric_card("Forecast Horizon", f"{periods} {current_freq}")
+        metric_card("Forecast Horizon", f"{periods} {UNIT_MAP[resample_freq]}")
     with m2:
         metric_card("Avg Predicted Value", f"{np.mean(forecast_vals):.1f}")
     with m3:

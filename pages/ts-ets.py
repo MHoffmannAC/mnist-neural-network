@@ -164,20 +164,6 @@ if seasonal and len(y) - (periods if validation_mode else 0) < 2 * seasonal_m:
     st.error("Holt-Winters needs at least two full seasons of training data.")
     st.stop()
 
-forecast_vals, fitted_vals, params = run_ets(
-    y,
-    periods,
-    validation_mode,
-    trend,
-    seasonal,
-    int(seasonal_m),
-    damped,
-    alpha,
-    beta,
-    gamma,
-)
-
-# --- Main UI ---
 st.title(f"🌊 {model_name}")
 page_intro(
     "Exponential smoothing forecasts with a **weighted average of the past**: the "
@@ -192,6 +178,21 @@ page_intro(
         "baseline.",
     ],
 )
+
+forecast_vals, fitted_vals, params = run_ets(
+    y,
+    periods,
+    validation_mode,
+    trend,
+    seasonal,
+    int(seasonal_m),
+    damped,
+    alpha,
+    beta,
+    gamma,
+)
+
+# --- Main UI ---
 
 m1, m2, m3 = st.columns(3)
 if validation_mode:

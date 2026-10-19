@@ -364,16 +364,26 @@ upload = st.file_uploader(
 if upload is not None:
     import tensorflow as tf
 
-    img = center_crop_96(upload)
-    try:
-        backbone = load_backbone()
-    except Exception:  # noqa: BLE001
+    # Run the backbone once per photo, not on every rerun (e.g. a slider change)
+    cached = st.session_state.get("tl_upload")
+    if cached is None or cached["id"] != upload.file_id:
+        st.session_state.pop("tl_upload", None)
+        img = center_crop_96(upload)
+        try:
+            backbone = load_backbone()
+        except Exception:  # noqa: BLE001
+            cached = None
+        else:
+            x = tf.keras.applications.mobilenet_v2.preprocess_input(
+                img[None].astype("float32"),
+            )
+            features = np.asarray(backbone(x, training=False))
+            cached = {"id": upload.file_id, "img": img, "features": features}
+            st.session_state.tl_upload = cached
+    if cached is None:
         st.error("Could not download the MobileNetV2 weights. Try again later.")
     else:
-        x = tf.keras.applications.mobilenet_v2.preprocess_input(
-            img[None].astype("float32"),
-        )
-        features = np.asarray(backbone(x, training=False))
+        img, features = cached["img"], cached["features"]
         head = build_head(len(classes), hidden)
         head.set_weights(head_res["weights"])
         probs = np.asarray(head(features, training=False))[0]

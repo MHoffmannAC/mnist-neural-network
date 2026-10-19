@@ -10,6 +10,7 @@ from statsmodels.tsa.stattools import acf, adfuller, pacf
 from pages.utils.ts import (
     FREQ_MAP,
     PERIOD_MAP,
+    UNIT_MAP,
     forecast_metrics,
     load_nfl_trends,
     resample_trends,
@@ -320,6 +321,22 @@ if (
     )
     st.stop()
 
+st.title(f"📈 {model_type} Playground")
+page_intro(
+    "ARIMA models predict the next value from the series' own recent past (**AR**) "
+    "and from their recent prediction errors (**MA**), after removing the trend by "
+    "differencing (**I**). **SARIMA** adds the same ideas one season back, e.g. "
+    "*the same week last year*.",
+    [
+        "Start with **AR** at *Weekly* resolution and slowly raise **p**. Watch how "
+        "the forecast changes.",
+        "Tick **ADF (Stationarity Test)**. If the series is not stationary, set "
+        "**d = 1** and check again.",
+        "Switch to **SARIMA**, set P = 1, D = 1, s = 52 and turn on *Validation Mode*. "
+        "Does it beat the Seasonal Naive baseline?",
+    ],
+)
+
 with st.spinner("Calculating statistical projections..."):
     forecast_vals, model_aic, model_summary, actual_vals, residuals = (
         run_timeseries_engine(
@@ -382,21 +399,6 @@ if forecast_vals is not None:
         plot_df = plot_df[plot_df["ds"] >= (last_date - pd.DateOffset(months=12))]
 
 # --- Main UI ---
-st.title(f"📈 {model_type} Playground")
-page_intro(
-    "ARIMA models predict the next value from the series' own recent past (**AR**) "
-    "and from their recent prediction errors (**MA**), after removing the trend by "
-    "differencing (**I**). **SARIMA** adds the same ideas one season back, e.g. "
-    "*the same week last year*.",
-    [
-        "Start with **AR** at *Weekly* resolution and slowly raise **p**. Watch how "
-        "the forecast changes.",
-        "Tick **ADF (Stationarity Test)**. If the series is not stationary, set "
-        "**d = 1** and check again.",
-        "Switch to **SARIMA**, set P = 1, D = 1, s = 52 and turn on *Validation Mode*. "
-        "Does it beat the Seasonal Naive baseline?",
-    ],
-)
 st.markdown(f"### Historical analysis at **{resample_freq}** resolution")
 
 if forecast_vals is None:
@@ -414,13 +416,7 @@ if validation_mode:
     with m2:
         metric_card("Root Mean Sq. Error (RMSE)", f"{rmse:.2f}")
     with m3:
-        # Map frequency name to lowercase plural unit for the metric display
-        unit_label = {
-            "Daily": "days",
-            "Weekly": "weeks",
-            "Monthly": "months",
-        }.get(resample_freq, "steps")
-        metric_card("Validation Period", f"{periods} {unit_label}")
+        metric_card("Validation Period", f"{periods} {UNIT_MAP[resample_freq]}")
 else:
     with m1:
         metric_card("Model AIC", f"{model_aic:.1f}")
