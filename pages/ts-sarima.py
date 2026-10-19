@@ -71,9 +71,10 @@ with st.sidebar:
     st.subheader("1. Data Resampling")
     resample_freq = st.selectbox(
         "Time Resolution",
-        ["Daily", "Weekly", "Monthly", "Yearly"],
+        ["Daily", "Weekly", "Monthly"],
         index=1,
-        help="Aggregates data. ARIMA often performs better on Weekly or Monthly totals by smoothing daily spikes.",
+        help="Aggregates data. ARIMA often performs better on Weekly or Monthly totals by smoothing daily spikes. "
+        "There is no Yearly option: ~15 yearly points are too few to fit ARIMA.",
     )
 
     current_freq = FREQ_MAP[resample_freq]
@@ -88,7 +89,7 @@ with st.sidebar:
         help="Uses a portion of the historical data to test accuracy instead of forecasting the future.",
     )
 
-    window_map = {"D": 365, "W": 52, "ME": 12, "YE": 1}
+    window_map = {"D": 365, "W": 52, "ME": 12}
     default_val_window = window_map[current_freq]
 
     if validation_mode:
@@ -418,7 +419,6 @@ if validation_mode:
             "Daily": "days",
             "Weekly": "weeks",
             "Monthly": "months",
-            "Yearly": "years",
         }.get(resample_freq, "steps")
         metric_card("Validation Period", f"{periods} {unit_label}")
 else:

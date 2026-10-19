@@ -186,13 +186,13 @@ Priority order: **Phase 0 → 1 → 2 (Time Series) → 3 (Deep Learning / CV) �
 Findings from a full read-through. Ordered by impact; file:line references are as of commit `14c6cc7`.
 
 ### 5.1 Bugs (fix first)
-- [ ] **Prophet refits when only the view changes:** `view_mode`/`date_range` are part of the config hash
+- [x] **Prophet refits when only the view changes:** `view_mode`/`date_range` are part of the config hash
       (`ts_prophet.py:115-116, 981`). The `cache_resource(max_entries=1)` model is shared by all users, so students
       evict each other's model. Key only on model fields; drop the per-session `model_lock` (no page prefix, no effect
       across sessions).
-- [ ] **Prophet country-holiday chart never shows:** checks a `bank_holidays` column Prophet never creates
+- [x] **Prophet country-holiday chart never shows:** checks a `bank_holidays` column Prophet never creates
       (`ts_prophet.py:1225-1230`).
-- [ ] **SARIMA at Yearly resolution crashes** (ACF slider `max < min`, `ts-sarima.py:225`) and ~15 points are useless
+- [x] **SARIMA at Yearly resolution crashes** (ACF slider `max < min`, `ts-sarima.py:225`) and ~15 points are useless
       for ARIMA: drop "Yearly" (`:74`).
 - [ ] **CV fold slider crashes with one fold** (`st.slider(1, 1)`, `ts-validation.py:299`).
 - [ ] **CV silently replaces failed models with Naive** (and caches it) (`ts-validation.py:63-65`): warn instead.

@@ -11,8 +11,7 @@ and regressor tuning.
 
 import datetime
 import gc
-import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import altair as alt
 import numpy as np
@@ -918,24 +917,23 @@ def render_forecast_chart(
 
 @st.cache_resource(max_entries=1)
 def get_model_runner(
-    _config_hash: int, config: ProphetConfig, df_raw: pd.DataFrame,
+    key: str, _config: ProphetConfig, _df_raw: pd.DataFrame,  # noqa: ARG001
 ) -> ProphetModelRunner:
     """
-    Gets or creates a cached ProphetModelRunner instance.
+    Gets or creates the cached ProphetModelRunner (shared by all sessions).
 
-    The _config_hash parameter is a simple but effective way to bust the cache
-    when the model configuration changes. Streamlit reruns the script on every
-    interaction, and this ensures we only retrain the model when necessary.
+    Only `key` (the config as text, without its view settings) is hashed: the
+    data is always the same CSV.
 
     Args:
-        _config_hash: Hash of the configuration object, used for caching.
-        config: The Prophet configuration object.
-        df_raw: The raw NFL trends DataFrame.
+        key: The model-relevant configuration as a string.
+        _config: The Prophet configuration object.
+        _df_raw: The raw NFL trends DataFrame.
 
     Returns:
         A trained ProphetModelRunner instance.
     """
-    runner = ProphetModelRunner(config, df_raw)
+    runner = ProphetModelRunner(_config, _df_raw)
     runner.run()
     return runner
 
@@ -949,8 +947,6 @@ def main():
     """Main function to run the Streamlit application."""
     # --- 1. App Setup ---
     apply_custom_css()
-    if "model_lock" not in st.session_state:
-        st.session_state.model_lock = threading.Lock()
     st.title("🔮 Prophet NFL Trends Playground")
     page_intro(
         "Prophet (by Meta) splits a series into building blocks: a **trend**, "
@@ -975,11 +971,10 @@ def main():
     config = sidebar.render()
 
     # --- 4. Model Execution ---
-    # Use a lock to prevent race conditions when multiple sessions might
-    # access the cached model simultaneously.
-    with st.session_state.model_lock:
-        config_hash = hash(str(config))
-        model_runner = get_model_runner(config_hash, config, df_raw)
+    # Drop the chart view settings so changing the view never refits. cache_resource
+    # makes concurrent sessions with the same key wait for one shared fit.
+    model_cfg = replace(config, view_mode="", date_range=None)
+    model_runner = get_model_runner(str(model_cfg), model_cfg, df_raw)
 
     forecast = model_runner.forecast
 
@@ -1222,12 +1217,15 @@ def main():
         active_views.append("superbowl")
     if config.holidays.include_drft and "nfl_draft" in forecast.columns:
         active_views.append("nfl_draft")
-    if (
-        config.holidays.add_country_hols
-        and "bank_holidays" in forecast.columns
-        and forecast["bank_holidays"].abs().sum() > 0
-    ):
-        active_views.append("bank_holidays")
+    # Prophet adds one column per holiday name; everything except our NFL events
+    # comes from the country calendar.
+    country_hols = [
+        h
+        for h in model_runner.trained_holidays
+        if h not in {"superbowl", "nfl_draft"} and h in forecast.columns
+    ]
+    if config.holidays.add_country_hols and country_hols:
+        active_views.append("country_holidays")
 
     if active_views:
         st.markdown(
@@ -1425,6 +1423,43 @@ def main():
                         f"({config.periods} days). Increase the period slider to reach "
                         "late April/May.",
                     )
+            col_idx += 1
+
+        if "country_holidays" in active_views:
+            with cols[col_idx]:
+                st.markdown(
+                    f"**{config.holidays.country_name} Bank Holidays Component**",
+                )
+                if config.is_validation:
+                    window = forecast["ds"] > df_raw["ds"].iloc[-config.periods - 1]
+                    window_name = "validation window"
+                else:
+                    window = forecast["ds"] > df_raw["ds"].max()
+                    window_name = "forecast horizon"
+                hol_df = forecast.loc[window, ["ds", *country_hols]]
+                hol_df["effect"] = hol_df[country_hols].sum(axis=1)
+                hol_df["holiday"] = (
+                    hol_df[country_hols]
+                    .ne(0)
+                    .apply(lambda row: ", ".join(row.index[row]), axis=1)
+                )
+                st.markdown(f"*Effect of each bank holiday in the {window_name}*")
+                st.altair_chart(
+                    alt.Chart(hol_df[hol_df["effect"] != 0])
+                    .mark_bar(color="#fbbf24", opacity=0.8)
+                    .encode(
+                        x=alt.X("ds:T", title="Date"),
+                        y=alt.Y("effect:Q", title="Score Adjustment"),
+                        tooltip=[
+                            alt.Tooltip("ds:T", title="Date"),
+                            alt.Tooltip("holiday:N", title="Holiday"),
+                            alt.Tooltip("effect:Q", title="Effect", format=".2f"),
+                        ],
+                    )
+                    .properties(height=250, background="transparent")
+                    .interactive(),
+                    width="stretch",
+                )
             col_idx += 1
 
 
