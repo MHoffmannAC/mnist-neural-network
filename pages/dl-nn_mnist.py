@@ -1,15 +1,29 @@
 import base64
 import io
-import time
+from itertools import pairwise
 
-import altair as alt
 import matplotlib as mpl
 import numpy as np
-import pandas as pd
 import streamlit as st
 import tensorflow as tf
 from PIL import Image
-from streamlit_drawable_canvas import st_canvas
+
+from pages.utils.dl import (
+    DIGIT_CLASSES,
+    confidence_chart,
+    digit_canvas,
+    ensure_model,
+    evaluation_section,
+    history_charts,
+    history_of,
+    is_training,
+    load_mnist,
+    model_of,
+    run_training,
+    training_buttons,
+    training_status,
+)
+from pages.utils.ui import advanced_mode, page_intro, preset_buttons, takeaway, term
 
 # --- Page Configuration & CSS ---
 st.set_page_config(layout="wide", page_title="Neural Net Playground")
@@ -88,30 +102,10 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# --- Constants ---
-VAL_EXAMPLES = 10000
-
-
-# --- Data Loading (Cached) ---
-@st.cache_data
-def load_mnist_data(train_examples):
-    (x_train, y_train), (x_test, y_test) = tf.keras.datasets.mnist.load_data()
-    x_train = x_train.reshape(-1, 28, 28, 1).astype("float32") / 255.0
-    x_test = x_test.reshape(-1, 28, 28, 1).astype("float32") / 255.0
-    y_train = tf.keras.utils.to_categorical(y_train, 10)
-    y_test = tf.keras.utils.to_categorical(y_test, 10)
-
-    indices = np.random.permutation(len(x_train))
-    x_train_sub = x_train[indices[:train_examples]]
-    y_train_sub = y_train[indices[:train_examples]]
-
-    x_val_sub = x_test[:VAL_EXAMPLES]
-    y_val_sub = y_test[:VAL_EXAMPLES]
-
-    return (x_train_sub, y_train_sub), (x_val_sub, y_val_sub), x_test
-
-
 # --- Model Building ---
+P = "nn"  # session-state prefix for this page's model and training history
+
+
 def build_compiled_model(layers, activation, lr):
     model = tf.keras.Sequential()
     model.add(tf.keras.layers.Flatten(input_shape=(28, 28, 1)))
@@ -135,10 +129,23 @@ def build_compiled_model(layers, activation, lr):
 
     model.compile(
         optimizer=tf.keras.optimizers.Adam(learning_rate=lr),
-        loss="categorical_crossentropy",
+        loss="sparse_categorical_crossentropy",
         metrics=["accuracy"],
     )
     return model
+
+
+def get_activation_extractor(model):
+    """Model that returns every layer's output; built once per model, not per rerun."""
+    cached = st.session_state.get("nn_extractor")
+    if cached is None or cached[0] is not model:
+        extractor = tf.keras.Model(
+            inputs=model.inputs[0],
+            outputs=[layer.output for layer in model.layers],
+        )
+        st.session_state.nn_extractor = (model, extractor)
+        return extractor
+    return cached[1]
 
 
 # --- Utility Functions ---
@@ -199,7 +206,7 @@ def array_to_base64(arr, cmap_name="viridis", symmetric=False):
 
 def compute_all_saliencies(model, test_input):
     """Calculates activation maps by multiplying Input * Effective Weights (Template)."""
-    if st.session_state.is_training or test_input is None:
+    if is_training(P) or test_input is None:
         return None
 
     # test_input is (1, 28, 28, 1) -> get (28, 28)
@@ -264,7 +271,7 @@ def draw_network_svg(layers_config, activations=None, model=None, saliencies=Non
             # Speed optimization: Only generate images if training is paused
             rf_b64 = ""
             sal_b64 = ""
-            if not st.session_state.is_training:
+            if not is_training(P):
                 rf_b64 = get_rf_base64(model, l_idx + 1, i) if model else ""
                 sal_b64 = (
                     array_to_base64(
@@ -291,7 +298,7 @@ def draw_network_svg(layers_config, activations=None, model=None, saliencies=Non
     for i in range(10):
         rf_b64 = ""
         sal_b64 = ""
-        if not st.session_state.is_training:
+        if not is_training(P):
             rf_b64 = get_rf_base64(model, len(layers_config) + 1, i) if model else ""
             sal_b64 = (
                 array_to_base64(saliencies[-1][i], cmap_name="viridis", symmetric=False)
@@ -370,7 +377,7 @@ def draw_network_svg(layers_config, activations=None, model=None, saliencies=Non
                 norm_dst = float(np.clip(node_b[2] / max_dst, 0, 1))
 
                 # OPTIMIZATION: Only draw significant connections during training to save SVG bandwidth
-                if st.session_state.is_training:
+                if is_training(P):
                     if norm_dst < 0.2:
                         continue
 
@@ -487,101 +494,133 @@ def draw_network_svg(layers_config, activations=None, model=None, saliencies=Non
     return svg
 
 
-# --- Session State Management ---
-if "model" not in st.session_state:
-    st.session_state.model = None
-if "is_training" not in st.session_state:
-    st.session_state.is_training = False
-if "current_epoch" not in st.session_state:
-    st.session_state.current_epoch = 0
-if "history" not in st.session_state:
-    st.session_state.history = {"loss": [], "acc": [], "val_acc": []}
-if "random_test_idx" not in st.session_state:
-    st.session_state.random_test_idx = None
-
 # --- Sidebar UI ---
+MAX_LAYERS = 5
+PRESETS = {
+    "0 hidden layers": {"nn_hidden": 0, "nn_lr": 0.001, "nn_act": "relu"},
+    "Tiny network": {"nn_hidden": 1, "nn_units_0": 2, "nn_lr": 0.001, "nn_act": "relu"},
+    "LR = 0.1": {"nn_hidden": 2, "nn_units_0": 16, "nn_units_1": 16, "nn_lr": 0.1},
+    "Sigmoid": {
+        "nn_hidden": 2,
+        "nn_units_0": 16,
+        "nn_units_1": 16,
+        "nn_lr": 0.001,
+        "nn_act": "sigmoid",
+    },
+}
+# Widget defaults live in session state, so the presets can overwrite them
+for key, default in {
+    "nn_hidden": 2,
+    "nn_lr": 0.001,
+    "nn_act": "relu",
+    **{f"nn_units_{i}": 16 for i in range(MAX_LAYERS)},
+}.items():
+    st.session_state.setdefault(key, default)
+
 with st.sidebar:
     st.title("⚙️ Hyperparameters")
+    advanced = advanced_mode()
     st.markdown("### Architecture")
-    if "layers_config" not in st.session_state:
-        st.session_state.layers_config = [16, 16]
-
     num_hidden = st.number_input(
-        "Hidden Layers",
-        0,
-        5,
-        len(st.session_state.layers_config),
+        "Hidden Layers", 0, MAX_LAYERS, key="nn_hidden", help=term("hidden_layer"),
     )
-    new_layers_config = []
-    for i in range(num_hidden):
-        prev_val = (
-            st.session_state.layers_config[i]
-            if i < len(st.session_state.layers_config)
-            else 16
+    layers_config = [
+        st.slider(
+            f"Neurons in Layer {i + 1}", 1, 32, key=f"nn_units_{i}", help=term("neuron"),
         )
-        units = st.slider(f"Neurons in Layer {i + 1}", 1, 32, prev_val)
-        new_layers_config.append(units)
+        for i in range(num_hidden)
+    ]
 
     st.markdown("### Training Settings")
     train_size = st.selectbox(
         "Training Data Size",
         [4000, 10000, 30000, 60000],
         index=3,
+        help=term("training_size"),
     )
-    lr = st.selectbox("Learning Rate", [0.0001, 0.001, 0.01, 0.1], index=1)
-    activation = st.selectbox("Activation", ["relu", "sigmoid", "tanh"], index=0)
-    epochs = st.number_input("Max Epochs", min_value=1, value=50)
-    update_freq = st.selectbox(
-        "Update UI every N Epochs",
-        [1, 2, 5, 10, 20, 50, 100],
-        index=0,
+    lr = st.selectbox(
+        "Learning Rate",
+        [0.0001, 0.001, 0.01, 0.1],
+        key="nn_lr",
+        help=term("learning_rate"),
     )
+    activation = st.selectbox(
+        "Activation",
+        ["relu", "sigmoid", "tanh"],
+        key="nn_act",
+        help=term("activation"),
+    )
+    epochs = st.number_input("Max Epochs", min_value=1, value=50, help=term("epoch"))
+    update_freq = 1
+    if advanced:
+        update_freq = st.selectbox(
+            "Update UI every N Epochs",
+            [1, 2, 5, 10, 20, 50, 100],
+            index=0,
+            help="Fewer redraws make training faster.",
+        )
 
-    current_config = {
-        "layers": new_layers_config,
-        "activation": activation,
-        "lr": lr,
-        "train_size": train_size,
-    }
-    if (
-        "last_config" not in st.session_state
-        or st.session_state.last_config != current_config
-    ):
-        st.session_state.last_config = current_config
-        st.session_state.layers_config = new_layers_config
-        st.session_state.model = build_compiled_model(new_layers_config, activation, lr)
-        st.session_state.current_epoch = 0
-        st.session_state.history = {"loss": [], "acc": [], "val_acc": []}
-        st.session_state.is_training = False
+    def build():
+        return build_compiled_model(layers_config, activation, lr)
+
+    ensure_model(
+        P,
+        {"layers": layers_config, "activation": activation, "lr": lr, "train_size": train_size},
+        build,
+    )
 
     st.markdown("---")
-    col1, col2 = st.columns(2)
-    with col1:
-        if st.button(
-            "Train / Resume" if not st.session_state.is_training else "⏸ Pause",
-        ):
-            if st.session_state.current_epoch < epochs:
-                st.session_state.is_training = not st.session_state.is_training
-                st.rerun()
-    with col2:
-        if st.button("Reset Model"):
-            st.session_state.model = build_compiled_model(
-                st.session_state.layers_config,
-                activation,
-                lr,
-            )
-            st.session_state.current_epoch = 0
-            st.session_state.history = {"loss": [], "acc": [], "val_acc": []}
-            st.session_state.is_training = False
-            st.rerun()
+    training_buttons(P, epochs, build)
+
+model = model_of(P)
+history = history_of(P)
 
 # --- Main App Layout ---
 st.title("🧠 Neural Network Playground")
-st.markdown(
-    f"**Epoch:** `{st.session_state.current_epoch} / {epochs}` | Status: {'🟢 Training...' if st.session_state.is_training else '🟡 Paused / Idle'}",
+page_intro(
+    "A neural network learns to recognise handwritten digits (the MNIST dataset) from "
+    "thousands of examples. Each neuron combines its inputs with learned weights; "
+    "layer by layer, the network turns 784 pixels into a probability for each digit "
+    "from 0 to 9.",
+    [
+        "Press **Train / Resume** and watch the loss fall and the accuracy rise.",
+        "Draw a digit under *Live Testing* and check the confidence bars.",
+        "Try the presets below: **0 hidden layers** is plain logistic regression. How "
+        "much accuracy do the hidden layers add?",
+        "**LR = 0.1**: what happens to the loss curve when the steps are too big?",
+        "After training, pause and scroll down: which digits does the network confuse?",
+    ],
 )
+with st.expander("📖 Neurons, layers, epochs and the learning rate in 1 minute"):
+    st.markdown(
+        """
+- **Neuron:** multiplies each input by a *weight*, adds them up (plus a *bias*) and
+  passes the sum through an *activation function* such as ReLU (`max(0, x)`).
+- **Layer:** a row of neurons that all look at the same inputs. The input layer is the
+  784 pixels, the output layer has one neuron per digit. *Hidden* layers in between
+  build up more complex patterns from simple ones.
+- **Training:** the network guesses, measures how wrong it was (the **loss**), and nudges
+  every weight a little in the direction that lowers the loss (*gradient descent*).
+- **Epoch:** one pass over all training images. Each epoch consists of many small
+  updates, one per *batch* of 128 images.
+- **Learning rate:** how big each nudge is. Too small and learning crawls; too big and
+  the weights overshoot and the loss jumps around.
+""",
+    )
+st.markdown("**Try this:**")
+preset_buttons(PRESETS)
 
-(x_train, y_train), (x_val, y_val), x_test_full = load_mnist_data(train_size)
+sizes = [784, *layers_config, 10]
+param_formula = " + ".join(f"{a}×{b} + {b}" for a, b in pairwise(sizes))
+st.markdown(
+    f"**Architecture:** {' → '.join(map(str, sizes))} | "
+    f"**{model.count_params():,} weights to learn**",
+    help=f"Each neuron has one weight per input plus one bias: {param_formula}.",
+)
+training_status(P, epochs)
+
+data = load_mnist()
+x_train, y_train = data.x_train[:train_size], data.y_train[:train_size]
 col_network, col_testing = st.columns([2, 1])
 
 test_input, activations, saliencies = None, None, None
@@ -595,106 +634,32 @@ with col_testing:
     )
 
     if input_method == "Draw Manually":
-        st.caption("Draw a digit (0-9). Entire box is treated as the 20x20 core area.")
-
-        draw_col, input_col = st.columns([1.1, 0.9])
-
-        with draw_col:
-            canvas_result = st_canvas(
-                fill_color="black",
-                stroke_width=15,
-                stroke_color="white",
-                background_color="black",
-                update_streamlit=True,
-                height=140,
-                width=140,
-                drawing_mode="freedraw",
-                key="canvas",
-            )
-
-        if canvas_result.image_data is not None:
-            img_gray = np.mean(canvas_result.image_data[:, :, :3], axis=2).astype(
-                np.uint8,
-            )
-            if np.sum(img_gray) > 0:
-                resized = np.clip(
-                    np.array(
-                        Image.fromarray(img_gray).resize(
-                            (20, 20),
-                            Image.Resampling.LANCZOS,
-                        ),
-                    ).astype("float32")
-                    / 255.0,
-                    0,
-                    1,
-                )
-                canvas_28 = np.zeros((28, 28), dtype=np.float32)
-                canvas_28[4:24, 4:24] = resized
-                test_input = canvas_28.reshape(1, 28, 28, 1)
-
-                with input_col:
-                    st.markdown(
-                        "<div style='font-size: 0.8rem; color: #94a3b8;'>Model Input (28x28):</div>",
-                        unsafe_allow_html=True,
-                    )
-                    st.image(canvas_28, width=100, clamp=True)
+        drawn = digit_canvas("canvas")
+        if drawn is not None:
+            test_input = drawn.reshape(1, 28, 28, 1)
     else:
         if (
             st.button("🎲 Load Random Image")
-            or st.session_state.random_test_idx is None
+            or st.session_state.get("random_test_idx") is None
         ):
-            st.session_state.random_test_idx = np.random.randint(0, len(x_test_full))
-        if st.session_state.random_test_idx is not None:
-            idx = st.session_state.random_test_idx
-            st.image(x_test_full[idx].reshape(28, 28), width=140, clamp=True)
-            test_input = x_test_full[idx].reshape(1, 28, 28, 1)
+            st.session_state.random_test_idx = np.random.randint(0, len(data.x_live))
+        idx = st.session_state.random_test_idx
+        test_input = data.x_live[idx].astype("float32").reshape(1, 28, 28, 1)
+        st.image(test_input[0, :, :, 0], width=140, clamp=True)
 
-    if test_input is not None and st.session_state.model:
-        extractor = tf.keras.Model(
-            inputs=st.session_state.model.inputs,
-            outputs=[l.output for l in st.session_state.model.layers],
-        )
-        activations_list = extractor.predict(test_input, verbose=0)
-        activations = [test_input.flatten()] + [a.flatten() for a in activations_list]
+    if test_input is not None:
+        extractor = get_activation_extractor(model)
+        # Direct call instead of .predict(): no per-call predict function / dataset
+        activations_list = extractor(test_input, training=False)
+        activations = [test_input.flatten()] + [
+            np.asarray(a).flatten() for a in activations_list
+        ]
 
-        if not st.session_state.is_training:
-            saliencies = compute_all_saliencies(st.session_state.model, test_input)
+        if not is_training(P):
+            saliencies = compute_all_saliencies(model, test_input)
 
-        st.markdown(
-            "<div style='margin-top: 10px; margin-bottom: 5px;'><b>Softmax Confidence</b></div>",
-            unsafe_allow_html=True,
-        )
-        preds = activations[-1]
-
-        pred_df = pd.DataFrame(
-            {
-                "Digit": [str(i) for i in range(10)],
-                "Confidence": preds,
-                "Color": [
-                    "#10b981" if i == np.argmax(preds) else "#64748b" for i in range(10)
-                ],
-            },
-        )
-
-        y_max = max(preds) if max(preds) > 0.01 else 0.1
-
-        conf_chart = (
-            alt.Chart(pred_df)
-            .mark_bar()
-            .encode(
-                x=alt.X("Digit:N", axis=alt.Axis(labelAngle=0, title=None)),
-                y=alt.Y(
-                    "Confidence:Q",
-                    scale=alt.Scale(domain=[0, y_max]),
-                    axis=alt.Axis(title=None, format=".0%"),
-                ),
-                color=alt.Color("Color:N", scale=None),
-                tooltip=["Digit", alt.Tooltip("Confidence", format=".2%")],
-            )
-            .properties(height=120)
-        )
-
-        st.altair_chart(conf_chart, width="stretch")
+        st.markdown("**Softmax Confidence**", help=term("softmax"))
+        st.altair_chart(confidence_chart(activations[-1], DIGIT_CLASSES), width="stretch")
 
     elif input_method == "Draw Manually":
         st.info("Draw something to test.")
@@ -702,101 +667,33 @@ with col_testing:
 with col_network:
     st.markdown("### ⚡ Network Architecture")
     st.caption("Hover over neurons to inspect Receptive Fields & Feature Maps!")
-    svg_string = draw_network_svg(
-        st.session_state.layers_config,
-        activations,
-        st.session_state.model,
-        saliencies,
-    )
+    svg_string = draw_network_svg(layers_config, activations, model, saliencies)
     st.markdown(svg_string, unsafe_allow_html=True)
 
 st.markdown("---")
 st.markdown("### 📊 Metrics Tracking")
-if len(st.session_state.history["loss"]) > 0:
-    c1, c2, c3 = st.columns(3)
-    epochs_arr = list(range(1, len(st.session_state.history["loss"]) + 1))
+history_charts(history)
+if history["loss"]:
+    st.caption(
+        "Watch the gap between the two lines: the network only *sees* the training "
+        "images, the validation images are kept aside to check that it generalises.",
+    )
 
-    with c1:
-        st.markdown(
-            f"<div class='metric-container' style='margin-bottom: 0;'><div>Loss</div><div class='metric-value' style='color:#60a5fa'>{st.session_state.history['loss'][-1]:.4f}</div></div>",
-            unsafe_allow_html=True,
-        )
-        loss_chart = (
-            alt.Chart(
-                pd.DataFrame(
-                    {"Epoch": epochs_arr, "Loss": st.session_state.history["loss"]},
-                ),
-            )
-            .mark_line(color="#60a5fa")
-            .encode(
-                x="Epoch",
-                y=alt.Y("Loss", scale=alt.Scale(type="log")),
-            )
-            .properties(height=150)
-        )
-        st.altair_chart(loss_chart, width="stretch")
+st.markdown("### 🔎 Where does the network go wrong?")
+evaluation_section(P, data.x_val, data.y_val, DIGIT_CLASSES)
 
-    with c2:
-        tacc = [val * 100 for val in st.session_state.history["acc"]]
-        st.markdown(
-            f"<div class='metric-container' style='margin-bottom: 0;'><div>Train Acc</div><div class='metric-value' style='color:#34d399'>{tacc[-1]:.1f}%</div></div>",
-            unsafe_allow_html=True,
-        )
-        tacc_chart = (
-            alt.Chart(pd.DataFrame({"Epoch": epochs_arr, "Train Acc": tacc}))
-            .mark_line(color="#34d399")
-            .encode(
-                x="Epoch",
-                y=alt.Y("Train Acc", scale=alt.Scale(zero=False)),
-            )
-            .properties(height=150)
-        )
-        st.altair_chart(tacc_chart, width="stretch")
+takeaway(
+    "Compare training and validation loss: if training keeps improving while "
+    "validation stalls or rises, the network has started memorising the training "
+    "images instead of learning what digits look like. And even a tiny network with "
+    "a few thousand weights reads handwriting surprisingly well.",
+)
 
-    with c3:
-        vacc = [val * 100 for val in st.session_state.history["val_acc"]]
-        st.markdown(
-            f"<div class='metric-container' style='margin-bottom: 0;'><div>Val Acc</div><div class='metric-value' style='color:#a78bfa'>{vacc[-1]:.1f}%</div></div>",
-            unsafe_allow_html=True,
-        )
-        vacc_chart = (
-            alt.Chart(pd.DataFrame({"Epoch": epochs_arr, "Val Acc": vacc}))
-            .mark_line(color="#a78bfa")
-            .encode(
-                x="Epoch",
-                y=alt.Y("Val Acc", scale=alt.Scale(zero=False)),
-            )
-            .properties(height=150)
-        )
-        st.altair_chart(vacc_chart, width="stretch")
-else:
-    st.caption("Hit 'Train' to begin tracking metrics.")
-
-if st.session_state.is_training:
-    if st.session_state.current_epoch < epochs:
-        run_n = min(update_freq, epochs - st.session_state.current_epoch)
-        target = st.session_state.current_epoch + run_n
-
-        # Optimization: Explicitly force CPU for these tiny operations to avoid MPS overhead
-        with tf.device("/CPU:0"):
-            hist = st.session_state.model.fit(
-                x_train,
-                y_train,
-                epochs=target,
-                initial_epoch=st.session_state.current_epoch,
-                validation_data=(x_val, y_val),
-                batch_size=128,
-                verbose=0,
-            )
-
-        st.session_state.current_epoch = target
-        st.session_state.history["loss"].extend(hist.history["loss"])
-        st.session_state.history["acc"].extend(hist.history["accuracy"])
-        st.session_state.history["val_acc"].extend(hist.history["val_accuracy"])
-
-        # Increase sleep slightly to prevent browser-side render congestion on M4
-        time.sleep(0.05)
-        st.rerun()
-    else:
-        st.session_state.is_training = False
-        st.rerun()
+run_training(
+    P,
+    x_train,
+    y_train,
+    (data.x_val, data.y_val),
+    max_epochs=epochs,
+    epochs_per_update=update_freq,
+)
